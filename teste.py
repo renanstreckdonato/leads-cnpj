@@ -1,0 +1,141 @@
+"""Auto-teste com arquivos sinteticos no layout da Receita:  python teste.py"""
+import datetime
+import tempfile
+import zipfile
+from pathlib import Path
+
+import leads
+
+
+def est(basico, ordem, fantasia, sit, inicio, cnae, uf, mun, ddd1, tel1, email, sec="", ddd2="", tel2=""):
+    c = [basico, ordem, "00", "1" if ordem == "0001" else "2", fantasia, sit, "20200101", "00", "", "", inicio, cnae,
+         sec, "RUA", "X", "1", "", "CENTRO", "97670000", uf, mun, ddd1, tel1, ddd2, tel2, "", "", email, "", ""]
+    return ";".join(f'"{x}"' for x in c)
+
+
+ESTAB = [
+    est("11111111", "0001", "CLÍNICA SÃO JOÃO", "02", "20261101", "8630503", "RS", "8869", "55", "99991111", "A@X.COM"),
+    est("22222222", "0001", "", "02", "20150101", "6821801", "RS", "8869", "55", "34301111", "b@x.com", ddd2="0055", tel2="988882222"),
+    est("33333333", "0001", "BAIXADA", "08", "20100101", "8630503", "RS", "8869", "55", "999993333", ""),   # baixada: fora
+    est("44444444", "0001", "SO FIXO", "02", "20200101", "8630503", "RS", "8869", "55", "34304444", ""),    # sem celular: fora
+    est("55555555", "0001", "LOJA SC", "02", "20200101", "4751201", "SC", "8105", "48", "999995555", "", sec="8630503,6201501"),
+] + [est(f"6000000{i}", "0001", f"CLIENTE CONTADOR {i}", "02", "20200101", "8630503", "RS", "8869", "55", "999990000", "")
+     for i in range(5)]  # mesmo celular em 5 CNPJs: contador
+EMP = ['"11111111";"CLINICA SAO JOAO LTDA";"2062";"49";"1000,00";"01";""',
+       '"22222222";"FULANO DE TAL 12345678901";"2135";"50";"0,00";"01";""']
+SIMPLES = ['"22222222";"S";"20150101";"00000000";"S";"20150101";"00000000"',
+           '"11111111";"S";"20200101";"00000000";"N";"00000000";"00000000"']
+
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d)
+    (p / "zips").mkdir()
+    for nome, linhas in [("Estabelecimentos0", ESTAB), ("Empresas0", EMP), ("Simples", SIMPLES),
+                         ("Cnaes", ['"8630503";"Atividade médica ambulatorial"', '"6821801";"Corretagem de imóveis"']),
+                         ("Municipios", ['"8869";"SAO BORJA"', '"8105";"FLORIANOPOLIS"']), ("Socios0", ["x"])]:
+        with zipfile.ZipFile(p / "zips" / f"{nome}.zip", "w") as z:
+            z.writestr(f"K3241.{nome.upper()}", "\n".join(linhas).encode("latin-1"))
+
+    assert len(leads.pendentes(p)) == 5          # Socios e ignorado
+    leads.preparar(p, aviso=lambda m: None)
+    assert leads.pendentes(p) == []
+    locais, cnaes = leads.opcoes(p)
+    assert ("RS", "8869", "SAO BORJA") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
+
+    rs = leads.consultar(p, ufs=["RS"])
+    assert sorted(rs.numero) == ["5555988882222", "5555999991111"], rs.numero.tolist()   # 9 inserido; 2o telefone usado
+    cli = rs[rs.numero == "5555999991111"].iloc[0]
+    assert cli.nome == "CLÍNICA SÃO JOÃO" and cli.email == "a@x.com" and cli.municipio == "SAO BORJA"
+    mei = rs[rs.numero == "5555988882222"].iloc[0]
+    assert mei.nome == "FULANO DE TAL" and "123" not in mei.empresa                      # CPF removido da razao social
+
+    assert len(leads.consultar(p, ufs=["RS"], max_repeticoes=10)) == 3                   # contador entra, 1 linha por celular
+    assert leads.consultar(p, ufs=["RS"], mei=True).numero.tolist() == ["5555988882222"]
+    assert leads.consultar(p, ufs=["RS"], mei=False).numero.tolist() == ["5555999991111"]
+    assert leads.consultar(p, cnaes=["8630503"]).numero.tolist() == ["5555999991111"]
+    assert len(leads.consultar(p, cnaes=["8630503"], cnae_secundario=True)) == 2
+    assert leads.consultar(p, ufs=["RS"], abertura_desde=datetime.date(2026, 1, 1)).numero.tolist() == ["5555999991111"]
+    assert leads.consultar(p, municipios=["8105"]).nome.tolist() == ["LOJA SC"]
+    (p / "base" / "_repetidos.parquet").unlink()                                         # preparo interrompido
+    assert len(leads.consultar(p, ufs=["RS"])) == 2 and (p / "base" / "_repetidos.parquet").exists()
+
+    # equipe: exportou, nao aparece mais para ninguem; registro e segmentos ficam em arquivos separados
+    eq = p / "equipe"
+    assert leads.historico(eq) == [] and leads.segmentos(eq) == {}
+    assert len(leads.consultar(p, ufs=["RS"], equipe=eq)) == 2                           # sem historico: nada some
+    leads.registrar(eq, "Lucas D.", "Clínicas SB", {"f_ufs": ["RS"]}, rs[rs.numero == "5555999991111"])
+    assert leads.consultar(p, ufs=["RS"], equipe=eq).numero.tolist() == ["5555988882222"]
+    assert len(leads.consultar(p, ufs=["RS"])) == 2                                      # sem equipe: mostra tudo
+    reg = leads.historico(eq)
+    assert reg[0]["usuario"] == "Lucas D." and reg[0]["quantidade"] == 1 and reg[0]["segmento"] == "Clínicas SB"
+    leads.salvar_segmento(eq, "Clínicas / São Borja", {"f_ufs": ["RS"], "f_rep": 3})
+    assert leads.segmentos(eq) == {"Clínicas / São Borja": {"f_ufs": ["RS"], "f_rep": 3}}
+
+    txt = leads.csv_prosa(rs).decode("utf-8-sig").splitlines()
+    assert txt[0] == "nome;numero;email;cpf;dataNascimento;primeiroNome;ultimoNome;Empresa"
+    assert "CLÍNICA SÃO JOÃO;5555999991111;a@x.com;;;;;CLINICA SAO JOAO LTDA" in txt
+
+    # layout errado tem que parar, nao gerar base vazia
+    with zipfile.ZipFile(p / "zips" / "Estabelecimentos9.zip", "w") as z:
+        z.writestr("x", '"a";"b";"c"\n"d";"e";"f"')
+    try:
+        leads.preparar(p, aviso=lambda m: None)
+        raise SystemExit("deveria ter falhado com layout errado")
+    except ValueError as e:
+        assert "layout" in str(e)
+    assert not list((p / "base").glob("estabele_Estabelecimentos9*"))
+
+# ---- download: servidor WebDAV falso com Range, e retomada apos queda ----
+import http.server, io, os, threading
+
+CONTEUDO = io.BytesIO()
+with zipfile.ZipFile(CONTEUDO, "w") as z:
+    z.writestr("dados", os.urandom(300_000))
+CONTEUDO = CONTEUDO.getvalue()
+falhar = {"n": 0}
+
+
+class Falso(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def do_PROPFIND(self):
+        assert self.headers["Authorization"].startswith("Basic ")
+        raiz = self.path.rstrip("/").endswith("webdav")
+        filhos = '<d:response><d:href>/webdav/2026-12/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>' if raiz else \
+            f'<d:response><d:href>/webdav/2026-12/Cnaes.zip</d:href><d:propstat><d:prop><d:getcontentlength>{len(CONTEUDO)}</d:getcontentlength></d:prop></d:propstat></d:response>'
+        corpo = f'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>{self.path}</d:href></d:response>{filhos}</d:multistatus>'.encode()
+        self.send_response(207); self.send_header("Content-Length", len(corpo)); self.end_headers(); self.wfile.write(corpo)
+
+    def do_GET(self):
+        if falhar["n"] > 0:
+            falhar["n"] -= 1
+            self.send_error(503); return
+        ini, fim = map(int, self.headers["Range"].split("=")[1].split("-"))
+        self.send_response(206); self.send_header("Content-Length", fim - ini + 1); self.end_headers()
+        self.wfile.write(CONTEUDO[ini:fim + 1])
+
+
+srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Falso)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+leads.WEBDAV, leads.PEDACO = f"http://127.0.0.1:{srv.server_port}/webdav/", 50_000
+leads.time.sleep = lambda s: None
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d)
+    assert leads.meses() == ["2026-12"] and leads.listar("2026-12") == [("Cnaes.zip", len(CONTEUDO))]
+    (p / "base").mkdir(); (p / "base" / "cnae_Cnaes.parquet").write_text("velho")
+    falhar["n"] = 10_000                      # servidor fora do ar: falha, mas guarda o parcial
+    try:
+        leads.baixar(p, "2026-12", "Cnaes.zip", len(CONTEUDO)); raise SystemExit("deveria falhar")
+    except OSError:
+        pass
+    assert (p / "zips" / "Cnaes.zip.parcial").exists() and not (p / "zips" / "Cnaes.zip").exists()
+    (p / "zips" / "Cnaes.zip.feitos").write_text("0\n")   # simula 1 pedaco ja baixado...
+    with open(p / "zips" / "Cnaes.zip.parcial", "r+b") as f: f.write(CONTEUDO[:50_000])
+    falhar["n"] = 3                           # ...e algumas falhas passageiras na retomada
+    vistos = []
+    leads.baixar(p, "2026-12", "Cnaes.zip", len(CONTEUDO), vistos.append)
+    assert (p / "zips" / "Cnaes.zip").read_bytes() == CONTEUDO
+    assert vistos[0] == 50_000 and vistos[-1] == len(CONTEUDO)       # retomou, nao recomecou
+    assert not list((p / "zips").glob("*.parcial")) + list((p / "zips").glob("*.feitos"))
+    assert not (p / "base" / "cnae_Cnaes.parquet").exists()          # conversao antiga invalidada
+srv.shutdown()
+print("ok")

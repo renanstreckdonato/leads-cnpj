@@ -1,0 +1,331 @@
+"""Leads a partir dos dados abertos de CNPJ da Receita Federal.
+
+preparar(pasta): converte os .zip de pasta/zips em parquet (pasta/base).
+consultar(pasta, ...): aplica os filtros e devolve um DataFrame.
+"""
+import base64
+import datetime
+import http.client
+import json
+import re
+import threading
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import duckdb
+
+VERSAO = "1.0.0"
+REPO = "https://github.com/renanstreckdonato/leads-cnpj"
+
+# Layout dos arquivos da Receita (sem cabecalho, separador ';', latin-1).
+LAYOUT = {
+    "estabele": ["cnpj_basico", "cnpj_ordem", "cnpj_dv", "matriz_filial", "nome_fantasia", "situacao",
+                 "data_situacao", "motivo_situacao", "cidade_exterior", "pais", "data_inicio", "cnae",
+                 "cnae_sec", "tipo_logradouro", "logradouro", "numero", "complemento", "bairro", "cep",
+                 "uf", "municipio", "ddd1", "tel1", "ddd2", "tel2", "ddd_fax", "fax", "email",
+                 "situacao_especial", "data_situacao_especial"],
+    "empresa": ["cnpj_basico", "razao_social", "natureza", "qualificacao", "capital", "porte", "ente"],
+    "simples": ["cnpj_basico", "simples", "dt_simples", "dt_exc_simples", "mei", "dt_mei", "dt_exc_mei"],
+    "cnae": ["codigo", "descricao"],
+    "municipio": ["codigo", "descricao"],
+}
+
+# Celular no padrao da Prosa (55 + DDD + 9 digitos); fixo e numero invalido viram NULL.
+CEL = """CASE
+  WHEN regexp_full_match(ltrim({d}, '0'), '[1-9][0-9]') AND regexp_full_match({t}, '9[0-9]{{8}}')
+    THEN '55' || ltrim({d}, '0') || {t}
+  WHEN regexp_full_match(ltrim({d}, '0'), '[1-9][0-9]') AND regexp_full_match({t}, '[6-9][0-9]{{7}}')
+    THEN '55' || ltrim({d}, '0') || '9' || {t}
+END"""
+
+SELECT = {
+    # so estabelecimentos ativos (situacao 02) entram na base
+    "estabele": f"""SELECT cnpj_basico || cnpj_ordem || cnpj_dv AS cnpj, cnpj_basico,
+        matriz_filial = '1' AS matriz, trim(nome_fantasia) AS nome_fantasia,
+        CAST(try_strptime(data_inicio, '%Y%m%d') AS DATE) AS abertura, cnae, cnae_sec, uf, municipio,
+        coalesce({CEL.format(d="trim(ddd1)", t="trim(tel1)")}, {CEL.format(d="trim(ddd2)", t="trim(tel2)")}) AS celular,
+        lower(trim(email)) AS email
+        FROM src WHERE situacao = '02'""",
+    # razao social de MEI antigo termina com o CPF do titular: removido aqui
+    "empresa": r"""SELECT cnpj_basico, trim(regexp_replace(razao_social, '\s*\d{11}\s*$', '')) AS razao_social, porte
+        FROM src""",
+    "simples": "SELECT cnpj_basico FROM src WHERE mei = 'S'",
+    "cnae": "SELECT codigo, descricao FROM src",
+    "municipio": "SELECT codigo, descricao FROM src",
+}
+
+PORTES = {"01": "Microempresa", "03": "Pequeno porte", "05": "Demais", "00": "Não informado"}
+
+
+def _q(p):
+    return str(p).replace("'", "''")
+
+
+def _tipo(nome):
+    n = nome.lower()
+    return next((k for k in LAYOUT if n.startswith(k)), None)
+
+
+def pendentes(pasta):
+    """Zips reconhecidos em pasta/zips que ainda nao foram convertidos."""
+    pasta = Path(pasta)
+    out = []
+    for z in sorted((pasta / "zips").glob("*.zip")):
+        t = _tipo(z.name)
+        if t and not (pasta / "base" / f"{t}_{z.stem}.parquet").exists():
+            out.append(z)
+    return out
+
+
+def preparar(pasta, aviso=print):
+    pasta = Path(pasta)
+    base = pasta / "base"
+    tmp = base / "tmp"
+    tmp.mkdir(parents=True, exist_ok=True)
+    (pasta / "zips").mkdir(exist_ok=True)
+    con = duckdb.connect()
+    for z in pendentes(pasta):
+        t = _tipo(z.name)
+        aviso(f"Convertendo {z.name}...")
+        with zipfile.ZipFile(z) as zf:
+            csv = Path(zf.extract(zf.namelist()[0], tmp))
+        cols = ", ".join(f"'{c}': 'VARCHAR'" for c in LAYOUT[t])
+        destino = base / f"{t}_{z.stem}.parquet"
+        parcial = destino.with_suffix(".parcial")
+        try:
+            con.execute(f"""CREATE OR REPLACE TEMP VIEW src AS SELECT * FROM read_csv('{_q(csv)}',
+                sep=';', quote='"', escape='"', header=false, encoding='latin-1', auto_detect=false,
+                ignore_errors=true, strict_mode=false, columns={{{cols}}})""")
+            lidas = con.execute("SELECT count(*) FROM src").fetchone()[0]
+            if t == "estabele":
+                ok = con.execute("SELECT count(*) FROM src WHERE regexp_full_match(uf, '[A-Z]{2}')").fetchone()[0]
+            else:
+                ok = lidas
+            # layout diferente do esperado derruba todas as linhas: melhor parar do que gerar base errada
+            if lidas == 0 or ok < 0.9 * lidas:
+                raise ValueError(f"{z.name}: o layout não bate com o esperado ({len(LAYOUT[t])} colunas). "
+                                 "A Receita pode ter mudado o arquivo.")
+            con.execute(f"COPY ({SELECT[t]}) TO '{_q(parcial)}' (FORMAT parquet)")
+            parcial.replace(destino)
+        finally:
+            csv.unlink(missing_ok=True)
+            parcial.unlink(missing_ok=True)
+    con.close()
+    _repetidos(pasta, aviso)
+    return len(list(base.glob("estabele_*.parquet")))
+
+
+def _repetidos(pasta, aviso=lambda m: None):
+    """(Re)gera a contagem de celulares repetidos quando falta ou esta mais velha que a base."""
+    base = Path(pasta) / "base"
+    est = list(base.glob("estabele_*.parquet"))
+    rep = base / "_repetidos.parquet"
+    if est and (not rep.exists() or rep.stat().st_mtime < max(f.stat().st_mtime for f in est)):
+        aviso("Contando telefones repetidos...")
+        parcial = rep.with_suffix(".parcial")
+        with duckdb.connect() as con:
+            con.execute(f"""COPY (SELECT celular, count(*) AS n FROM read_parquet('{_q(base)}/estabele_*.parquet')
+                WHERE celular IS NOT NULL GROUP BY 1 HAVING count(*) > 1) TO '{_q(parcial)}' (FORMAT parquet)""")
+        parcial.replace(rep)
+
+
+def _tem(pasta, t):
+    return any((Path(pasta) / "base").glob(f"{t}_*.parquet"))
+
+
+def opcoes(pasta):
+    """Listas para os filtros: UFs, municipios (uf, codigo, nome) e CNAEs (codigo, descricao)."""
+    b = _q(Path(pasta) / "base")
+    con = duckdb.connect()
+    nome = "coalesce(m.descricao, e.municipio)" if _tem(pasta, "municipio") else "e.municipio"
+    join = f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON m.codigo = e.municipio" if _tem(pasta, "municipio") else ""
+    locais = con.execute(f"""SELECT DISTINCT e.uf, e.municipio, {nome} FROM read_parquet('{b}/estabele_*.parquet') e
+        {join} ORDER BY 1, 3""").fetchall()
+    cnaes = con.execute(f"SELECT codigo, descricao FROM read_parquet('{b}/cnae_*.parquet') ORDER BY 2").fetchall() \
+        if _tem(pasta, "cnae") else []
+    con.close()  # no Windows, arquivo aberto nao pode ser apagado nem substituido
+    return locais, cnaes
+
+
+def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, portes=(), mei=None,
+              abertura_desde=None, so_matriz=False, so_email=False, max_repeticoes=3, limite=None, equipe=None):
+    """Uma linha por celular. mei: None (todos), True (so MEI) ou False (sem MEI).
+    equipe: pasta da equipe; quando informada, celulares ja exportados por qualquer pessoa ficam de fora."""
+    b = _q(Path(pasta) / "base")
+    tem_emp, tem_mei = _tem(pasta, "empresa"), _tem(pasta, "simples")
+    if (portes and not tem_emp) or (mei is not None and not tem_mei):
+        raise ValueError("Filtro de porte precisa dos arquivos Empresas; filtro de MEI precisa do Simples.")
+    _repetidos(pasta)
+    onde, p = ["e.celular IS NOT NULL", "coalesce(r.n, 1) <= ?"], [max_repeticoes]
+    if ufs:
+        onde.append("e.uf IN (SELECT unnest(?))"); p.append(list(ufs))
+    if municipios:
+        onde.append("e.municipio IN (SELECT unnest(?))"); p.append(list(municipios))
+    if cnaes:
+        sec = " OR list_has_any(string_split(e.cnae_sec, ','), ?)" if cnae_secundario else ""
+        onde.append(f"(e.cnae IN (SELECT unnest(?)){sec})"); p += [list(cnaes)] * (2 if cnae_secundario else 1)
+    if portes:
+        onde.append("emp.porte IN (SELECT unnest(?))"); p.append(list(portes))
+    if mei is not None:
+        onde.append(f"s.cnpj_basico IS {'NOT ' if mei else ''}NULL")
+    if abertura_desde:
+        onde.append("e.abertura >= ?"); p.append(abertura_desde)
+    if so_matriz:
+        onde.append("e.matriz")
+    if so_email:
+        onde.append("e.email LIKE '%@%'")
+    if equipe and any((Path(equipe) / "historico").glob("*.csv")):
+        onde.append(f"""NOT EXISTS (SELECT 1 FROM read_csv('{_q(Path(equipe) / "historico")}/*.csv', delim=';',
+            header=true, columns={{'cnpj': 'VARCHAR', 'numero': 'VARCHAR'}}) h WHERE h.numero = e.celular)""")
+    razao = "emp.razao_social" if tem_emp else "NULL"
+    sql = f"""SELECT coalesce(nullif(e.nome_fantasia, ''), {razao}, e.cnpj) AS nome, e.celular AS numero,
+            CASE WHEN e.email LIKE '%@%' THEN e.email ELSE '' END AS email, coalesce({razao}, '') AS empresa,
+            e.cnpj, e.uf, {'coalesce(m.descricao, e.municipio)' if _tem(pasta, 'municipio') else 'e.municipio'} AS municipio,
+            e.cnae, e.abertura
+        FROM read_parquet('{b}/estabele_*.parquet') e
+        LEFT JOIN read_parquet('{b}/_repetidos.parquet') r ON r.celular = e.celular
+        {f"LEFT JOIN read_parquet('{b}/empresa_*.parquet') emp ON emp.cnpj_basico = e.cnpj_basico" if tem_emp else ""}
+        {f"LEFT JOIN (SELECT DISTINCT cnpj_basico FROM read_parquet('{b}/simples_*.parquet')) s ON s.cnpj_basico = e.cnpj_basico" if tem_mei else ""}
+        {f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON m.codigo = e.municipio" if _tem(pasta, "municipio") else ""}
+        WHERE {' AND '.join(onde)}
+        QUALIFY row_number() OVER (PARTITION BY e.celular ORDER BY e.matriz DESC, e.abertura DESC) = 1
+        ORDER BY municipio, nome {f'LIMIT {int(limite)}' if limite else ''}"""
+    with duckdb.connect() as con:
+        return con.execute(sql, p).df()
+
+
+def csv_prosa(df):
+    """CSV de contatos (nome;numero;email;...;Empresa), o mesmo layout da Importação Inteligente da Prosa."""
+    out = df[["nome", "numero", "email"]].copy()
+    for c in ("cpf", "dataNascimento", "primeiroNome", "ultimoNome"):
+        out[c] = ""
+    out["Empresa"] = df["empresa"]
+    return out.to_csv(sep=";", index=False).encode("utf-8-sig")
+
+
+# ---- Trabalho em equipe: historico de exportacoes e segmentos salvos ----
+# Um arquivo por exportacao/segmento (nunca um arquivo unico reescrito): pasta sincronizada
+# (OneDrive, Drive) nao gera conflito quando duas pessoas usam ao mesmo tempo.
+def _slug(texto):
+    return re.sub(r"[^\w-]+", "_", texto.strip()) or "sem_nome"
+
+
+def registrar(equipe, usuario, segmento, filtros, df):
+    """Grava quem exportou o que: lista de CNPJ/celular (para nao repetir) e um resumo (para o registro)."""
+    h = Path(equipe) / "historico"
+    h.mkdir(parents=True, exist_ok=True)
+    agora = datetime.datetime.now()
+    nome = f"{agora:%Y%m%d-%H%M%S}_{_slug(usuario)}"
+    df[["cnpj", "numero"]].to_csv(h / f"{nome}.csv", sep=";", index=False)
+    (h / f"{nome}.json").write_text(json.dumps(
+        {"quando": agora.isoformat(timespec="seconds"), "usuario": usuario, "segmento": segmento,
+         "quantidade": len(df), "filtros": filtros}, ensure_ascii=False, indent=1), "utf-8")
+
+
+def historico(equipe):
+    """Resumos das exportacoes, da mais recente para a mais antiga."""
+    arqs = sorted((Path(equipe) / "historico").glob("*.json"), reverse=True)
+    return [json.loads(a.read_text("utf-8")) for a in arqs]
+
+
+def salvar_segmento(equipe, nome, filtros):
+    s = Path(equipe) / "segmentos"
+    s.mkdir(parents=True, exist_ok=True)
+    (s / f"{_slug(nome)}.json").write_text(json.dumps({"nome": nome.strip(), "filtros": filtros},
+                                                      ensure_ascii=False, indent=1), "utf-8")
+
+
+def segmentos(equipe):
+    """{nome: filtros} dos segmentos salvos na pasta da equipe."""
+    itens = [json.loads(a.read_text("utf-8")) for a in sorted((Path(equipe) / "segmentos").glob("*.json"))]
+    return {i["nome"]: i["filtros"] for i in itens}
+
+
+# ---- Download direto do repositorio da Receita (WebDAV publico) ----
+WEBDAV = "https://arquivos.receitafederal.gov.br/public.php/webdav/"
+TOKEN = "YggdBLfdninEJX9"  # identificador publico do compartilhamento (usuario; senha vazia)
+CONEXOES = 16              # o servidor e lento por conexao e bloqueia o IP se abrir conexoes demais
+PEDACO = 1 << 20
+
+
+def _req(caminho, metodo="GET", espera=120, **cabecalhos):
+    auth = base64.b64encode(f"{TOKEN}:".encode()).decode()
+    r = urllib.request.Request(WEBDAV + urllib.parse.quote(caminho), method=metodo,
+                               headers={"Authorization": f"Basic {auth}", **cabecalhos})
+    return urllib.request.urlopen(r, timeout=espera)
+
+
+def listar(caminho=""):
+    """[(nome, tamanho)] de uma pasta do repositorio; tamanho None quando e pasta."""
+    with _req(caminho, "PROPFIND", espera=20, Depth="1") as r:  # listagem nao pode travar a tela
+        raiz = ET.fromstring(r.read())
+    itens = []
+    for resp in list(raiz)[1:]:  # a primeira resposta e a propria pasta
+        tam = resp.findtext(".//{DAV:}getcontentlength")
+        nome = urllib.parse.unquote(resp.findtext("{DAV:}href").rstrip("/").rsplit("/", 1)[-1])
+        itens.append((nome, int(tam) if tam else None))
+    return itens
+
+
+def meses():
+    return sorted((n for n, t in listar() if t is None), reverse=True)
+
+
+def baixar(pasta, mes, nome, tamanho, progresso=lambda feito: None):
+    """Baixa mes/nome para pasta/zips em pedacos paralelos; se cair, continua de onde parou."""
+    zips = Path(pasta) / "zips"
+    zips.mkdir(parents=True, exist_ok=True)
+    parcial, marcas = zips / f"{nome}.parcial", zips / f"{nome}.feitos"
+    if parcial.exists() and marcas.exists() and parcial.stat().st_size == tamanho:
+        feitos = {int(x) for x in marcas.read_text().split()}
+    else:
+        feitos = set()
+        with open(parcial, "wb") as f:
+            f.truncate(tamanho)
+        marcas.write_text("")
+    limites = lambda i: (i * PEDACO, min(tamanho, (i + 1) * PEDACO) - 1)
+    trava = threading.Lock()
+
+    def pedaco(i):
+        ini, fim = limites(i)
+        for tentativa in range(5):
+            try:
+                with _req(f"{mes}/{nome}", Range=f"bytes={ini}-{fim}") as r:
+                    dados = r.read()
+                    if r.status != 206 or len(dados) != fim - ini + 1:
+                        raise OSError(f"resposta inesperada do servidor (HTTP {r.status})")
+                break
+            except (OSError, http.client.HTTPException):
+                if tentativa == 4:
+                    raise
+                time.sleep(2 ** tentativa)
+        with trava:
+            with open(parcial, "r+b") as f:
+                f.seek(ini)
+                f.write(dados)
+            with open(marcas, "a") as f:
+                f.write(f"{i}\n")
+        return len(dados)
+
+    feito = sum(fim - ini + 1 for ini, fim in map(limites, feitos))
+    progresso(feito)
+    ex = ThreadPoolExecutor(CONEXOES)
+    try:
+        for fut in as_completed([ex.submit(pedaco, i) for i in range(-(-tamanho // PEDACO)) if i not in feitos]):
+            feito += fut.result()
+            progresso(feito)
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
+    if not zipfile.is_zipfile(parcial):
+        raise OSError(f"{nome}: o arquivo baixado não é um zip válido.")
+    parcial.replace(zips / nome)
+    marcas.unlink()
+    # zip novo invalida a conversao antiga do mesmo arquivo
+    t = _tipo(nome)
+    if t:
+        (Path(pasta) / "base" / f"{t}_{Path(nome).stem}.parquet").unlink(missing_ok=True)

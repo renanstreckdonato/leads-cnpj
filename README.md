@@ -1,0 +1,107 @@
+# Leads CNPJ
+
+**Monte listas de empresas para prospecção a partir dos dados abertos da Receita Federal.** Você escolhe o estado, a cidade e a atividade, e o programa entrega um CSV com nome, celular e e-mail das empresas ativas, pronto para abrir no Excel ou importar no seu CRM.
+
+Gratuito, de código aberto e roda no seu próprio computador (Windows). Nenhum dado sai da sua máquina.
+
+[![teste](https://github.com/renanstreckdonato/leads-cnpj/actions/workflows/teste.yml/badge.svg)](https://github.com/renanstreckdonato/leads-cnpj/actions/workflows/teste.yml)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-green.svg)](LICENSE)
+
+![Tela do Leads CNPJ com filtros e resultado](docs/tela.png)
+
+*As empresas da imagem são fictícias.*
+
+## O que ele faz
+
+- **Baixa a base oficial** de CNPJ direto do repositório público da Receita, com retomada se a conexão cair.
+- **Filtra** por estado, cidade, atividade (CNAE), porte, MEI e data de abertura. Dá para buscar só empresas abertas nos últimos dias.
+- **Entrega só o que serve para contato**: empresas ativas, com celular no padrão `55 + DDD + 9 dígitos`, uma linha por número.
+- **Descarta telefone de contador**: celular que aparece em várias empresas fica de fora.
+- **Funciona em equipe**: guarda quem exportou o quê e não repete lead entre colegas.
+- **Segmentos salvos**: monte o filtro uma vez e reutilize com um clique.
+- **Cuida da privacidade**: o CSV não leva CPF nem dados de sócios.
+
+## Instalar
+
+Precisa de Windows 10 ou 11 e internet. O Python é instalado automaticamente se faltar.
+
+### Opção 1 — instalador (recomendado)
+
+Abra o **PowerShell** (menu Iniciar › digite `powershell`), cole a linha abaixo e aperte Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/instalar.ps1 | iex
+```
+
+Ele baixa o programa, cria o atalho **Leads CNPJ** na Área de Trabalho e abre. Rodar de novo atualiza para a versão mais recente.
+
+### Opção 2 — manual
+
+1. Clique em [**Baixar ZIP**](https://github.com/renanstreckdonato/leads-cnpj/archive/refs/heads/main.zip) e descompacte onde quiser.
+2. Dê dois cliques em `iniciar.bat`.
+
+Na primeira vez o programa leva alguns minutos para se preparar. Depois abre sozinho no navegador.
+
+## Usar
+
+1. **Base da Receita**: clique em "Baixar selecionados" e depois em "Preparar base". Só precisa fazer uma vez por mês.
+2. **Quem você quer encontrar**: escolha estado, cidade e atividade.
+3. **Buscar e baixar**: confira a quantidade e baixe o CSV.
+4. **Importar**: o arquivo entra em qualquer CRM. Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente.
+
+O passo a passo completo, com solução para os problemas mais comuns, está no [MANUAL.md](MANUAL.md).
+
+## Antes de começar, saiba
+
+- **O download é demorado.** O servidor da Receita é lento e a base completa tem alguns GB; pode levar horas. Deixe rodando: se cair, é só clicar de novo que continua de onde parou.
+- **Precisa de espaço em disco.** Reserve em torno de 15 GB livres para os arquivos e a base preparada.
+- **Nem todo telefone é do dono.** Muitos cadastros têm o contato do contador. O filtro de repetidos ajuda, mas não resolve tudo.
+
+## Uso responsável e LGPD
+
+Os dados de CNPJ são públicos, mas isso não libera qualquer uso. Quem usa a lista é responsável por ela.
+
+- Use somente para **contato profissional** com a empresa, identifique-se e pare quando pedirem (opt-out).
+- **MEI é pessoa física.** Nesses casos os dados são pessoais e a LGPD se aplica por inteiro.
+- **Não faça disparo em massa no WhatsApp** para quem nunca falou com você. Além de incomodar, costuma bloquear o número.
+- O programa não exporta CPF nem sócios, e o registro de exportações ajuda a prestar contas do que foi feito.
+
+Este projeto não é aconselhamento jurídico. Em dúvida, consulte quem cuida de privacidade na sua empresa.
+
+## Como funciona por dentro
+
+| Arquivo | Papel |
+|---|---|
+| `app.py` | Tela ([Streamlit](https://streamlit.io)) |
+| `leads.py` | Lógica: download, preparo, consulta ([DuckDB](https://duckdb.org)) e equipe |
+| `teste.py` | Auto-teste com dados fictícios e um servidor falso |
+| `iniciar.bat` | Prepara o ambiente e abre o programa |
+| `instalar.ps1` | Instalador de uma linha |
+
+Os zips da Receita são convertidos uma vez para Parquet, mantendo só empresas ativas e as colunas usadas. As buscas rodam com DuckDB direto nesses arquivos, sem servidor de banco de dados.
+
+Para desenvolver:
+
+```
+pip install -r requirements.txt
+python teste.py
+streamlit run app.py
+```
+
+## Contribuir
+
+Achou um erro ou tem uma ideia? Abra uma [issue](https://github.com/renanstreckdonato/leads-cnpj/issues) ou envie um pull request. As orientações estão em [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Se o projeto foi útil, deixe uma estrela no repositório. Ajuda outras pessoas a encontrá-lo.
+
+## Autor
+
+Desenvolvido por **Renan Streck Donato**.
+
+- Instagram: [@renanstreckdonato](https://instagram.com/renanstreckdonato), com conteúdo sobre tecnologia e IA para pequenos negócios
+- Site: [site.renandonato.online](https://site.renandonato.online)
+- [Prosa](https://prosa.cloud): atendimento multicanal com inteligência artificial
+
+## Licença
+
+[MIT](LICENSE). Pode usar, modificar e distribuir, inclusive comercialmente, mantendo o aviso de autoria.
