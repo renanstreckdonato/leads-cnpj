@@ -22,6 +22,7 @@ Gratuito, de código aberto e roda no seu próprio computador (Windows). Nenhum 
 - **Não repete lead**: guarda o que você já exportou e esconde nas próximas buscas.
 - **Trabalha em lotes**: peça 200 por vez e busque de novo para receber os próximos.
 - **Segmentos salvos**: monte o filtro uma vez e reutilize com um clique.
+- **Mostra o retrato do mercado**: a aba Estatísticas traz empresas ativas, abertas e baixadas por mês, inativas, porte, MEI e as atividades mais comuns, por estado ou cidade.
 - **Cuida da privacidade**: o CSV não leva CPF nem dados de sócios.
 
 ## Instalar
@@ -62,7 +63,7 @@ O passo a passo completo, com solução para os problemas mais comuns, está no 
 
 ## Uso responsável e LGPD
 
-Os dados de CNPJ são públicos, mas isso não libera qualquer uso. Quem usa a lista é responsável por ela.
+Os dados de CNPJ são públicos, mas isso não libera qualquer uso. Quem usa a lista é responsável por ela. Para usar o programa é preciso aceitar os [termos de uso](TERMOS.md).
 
 - Use somente para **contato profissional** com a empresa, identifique-se e pare quando pedirem (opt-out).
 - **MEI é pessoa física.** Nesses casos os dados são pessoais e a LGPD se aplica por inteiro.

@@ -13,17 +13,19 @@ Ou use o instalador de uma linha descrito no README, que faz tudo isso numa jane
 
 Sempre que quiser usar, abra o `iniciar.bat`. A janela preta precisa ficar aberta enquanto você usa; para encerrar, feche essa janela.
 
-## Configurar (lado esquerdo da tela)
+## Configurar
 
-- **Pasta de dados**: onde ficam a base da Receita, o histórico e os segmentos salvos. Use **Escolher pasta…** para trocar, por exemplo, para um disco com mais espaço.
+Na primeira vez, o programa mostra os [termos de uso](TERMOS.md). Leia e aceite para continuar.
 
-A tela tem quatro abas: **Buscar empresas**, **Base da Receita**, **Histórico** e **Ajuda**.
+- **Pasta de dados** (botão no alto, à direita): onde ficam a base da Receita, o histórico e os segmentos salvos. Use **Escolher pasta…** para trocar, por exemplo, para um disco com mais espaço.
+
+A tela tem cinco abas: **Buscar empresas**, **Estatísticas**, **Base da Receita**, **Histórico** e **Ajuda**.
 
 ## Passo 1: Base da Receita
 
 A base é a lista de empresas. Baixe sempre o mês mais recente: ele já traz todas as empresas ativas, não só as novas.
 
-Na aba **Base da Receita**, clique em **Baixar** e depois em **Preparar base**. O site da Receita é lento e o download pode levar horas. Você pode continuar usando a tela enquanto isso; o andamento aparece no lado esquerdo. Se a internet cair, clique em **Baixar** de novo que ele continua de onde parou.
+Na aba **Base da Receita**, clique em **Baixar** e depois em **Preparar**. Os arquivos pequenos (nomes de cidades e atividades) vêm primeiro. O site da Receita é lento e o download completo pode levar horas. Você pode continuar usando a tela enquanto isso; o andamento aparece no alto da tela. Se a internet cair, clique em **Baixar** de novo que ele continua de onde parou.
 
 Quando aparecer "Base pronta" em verde, pode seguir.
 
@@ -49,6 +51,12 @@ Para trabalhar aos poucos, preencha **Quantos leads por vez** (por exemplo 200):
 
 A **planilha de conferência** serve só para olhar os dados (CNPJ, cidade, atividade) e não entra no histórico.
 
+## Estatísticas
+
+A aba **Estatísticas** mostra um retrato das empresas da base, do Brasil inteiro ou de um estado ou cidade: empresas ativas, abertas nos últimos 30 dias e em 12 meses, baixadas (extintas), inativas, abertas e baixadas por mês, porte, MEI e as atividades mais comuns.
+
+Se a base foi preparada numa versão antiga do programa, ele pede para preparar de novo para mostrar baixadas e inativas.
+
 ## Passo 4: Importar
 
 O arquivo `leads_cnpj_contatos.csv` abre no Excel e pode ser importado em qualquer CRM ou ferramenta de atendimento. As colunas são `nome;numero;email;cpf;dataNascimento;primeiroNome;ultimoNome;Empresa`; CPF e data de nascimento saem sempre vazios.
@@ -68,4 +76,6 @@ Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente. 
 | "Não consegui falar com o site da Receita" | O site está fora do ar ou a internet caiu. Tente mais tarde. |
 | "O layout não bate com o esperado" | A Receita mudou o arquivo. Abra um chamado no GitHub do projeto. |
 | A busca não traz ninguém | Tire filtros, ou desmarque "Ocultar leads que já exportei" para conferir. |
+| Quer recomeçar do zero | Na aba **Base da Receita**, abra **Apagar a base e baixar de novo**. O histórico e os segmentos continuam. |
+| Cidades aparecem como número | Falta o arquivo **Municipios**. Baixe e prepare na aba **Base da Receita**. |
 | A janela preta fechou sozinha | Abra o `iniciar.bat` de novo. Se repetir, tire uma foto e abra um chamado no GitHub do projeto. |

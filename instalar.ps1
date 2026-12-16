@@ -17,7 +17,7 @@ $cinza   = [System.Drawing.Color]::FromArgb(107, 122, 130)
 # ---------- Janela ----------
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Instalar Leads CNPJ'
-$form.ClientSize = New-Object System.Drawing.Size(520, 400)
+$form.ClientSize = New-Object System.Drawing.Size(520, 630)
 $form.StartPosition = 'CenterScreen'
 $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
@@ -39,6 +39,34 @@ $sub.AutoSize = $true
 $sub.Location = New-Object System.Drawing.Point(31, 66)
 $form.Controls.Add($sub)
 
+# ---------- Termos de uso: precisam ser aceitos antes de instalar ----------
+$termosVersao = $null
+try {
+    $r = Invoke-WebRequest 'https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/TERMOS.md' -UseBasicParsing
+    $texto = if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { $r.Content }
+    if ($texto -match 'Vers.o: (\S+)') { $termosVersao = $Matches[1] }
+    $texto = ($texto -replace '(?m)^#+ ', '' -replace '\*\*', '') -replace "`r?`n", "`r`n"
+} catch {
+    $texto = U 'N\u00e3o consegui baixar os termos de uso. Verifique a internet e abra o instalador de novo.'
+}
+$termos = New-Object System.Windows.Forms.TextBox
+$termos.Multiline = $true
+$termos.ReadOnly = $true
+$termos.ScrollBars = 'Vertical'
+$termos.BackColor = [System.Drawing.Color]::FromArgb(242, 244, 245)
+$termos.Font = New-Object System.Drawing.Font('Segoe UI', [single]9)
+$termos.Text = $texto
+$termos.Location = New-Object System.Drawing.Point(31, 100)
+$termos.Size = New-Object System.Drawing.Size(458, 170)
+$form.Controls.Add($termos)
+
+$aceite = New-Object System.Windows.Forms.CheckBox
+$aceite.Text = U 'Li e aceito os termos de uso'
+$aceite.AutoSize = $true
+$aceite.Location = New-Object System.Drawing.Point(31, 282)
+$aceite.Enabled = [bool]$termosVersao
+$form.Controls.Add($aceite)
+
 $nomes = @(
     (U 'Baixar o programa'),
     (U 'Verificar o Python'),
@@ -51,20 +79,20 @@ for ($i = 0; $i -lt $nomes.Count; $i++) {
     $l.Text = "$([char]0x25CB)  $($nomes[$i])"
     $l.ForeColor = $cinza
     $l.AutoSize = $true
-    $l.Location = New-Object System.Drawing.Point(31, (112 + 34 * $i))
+    $l.Location = New-Object System.Drawing.Point(31, (342 + 34 * $i))
     $form.Controls.Add($l)
     $etapas += $l
 }
 
 $barra = New-Object System.Windows.Forms.ProgressBar
-$barra.Location = New-Object System.Drawing.Point(31, 260)
+$barra.Location = New-Object System.Drawing.Point(31, 490)
 $barra.Size = New-Object System.Drawing.Size(458, 10)
 $barra.Style = 'Marquee'
 $barra.Visible = $false
 $form.Controls.Add($barra)
 
 $status = New-Object System.Windows.Forms.Label
-$status.Location = New-Object System.Drawing.Point(31, 280)
+$status.Location = New-Object System.Drawing.Point(31, 510)
 $status.Size = New-Object System.Drawing.Size(458, 44)
 $status.ForeColor = $cinza
 $status.Text = U 'O programa fica s\u00f3 no seu computador. Seus dados n\u00e3o saem dele.'
@@ -73,13 +101,15 @@ $form.Controls.Add($status)
 $botao = New-Object System.Windows.Forms.Button
 $botao.Text = 'Instalar'
 $botao.Size = New-Object System.Drawing.Size(150, 38)
-$botao.Location = New-Object System.Drawing.Point(339, 340)
+$botao.Location = New-Object System.Drawing.Point(339, 570)
 $botao.BackColor = $azul
 $botao.ForeColor = [System.Drawing.Color]::White
 $botao.FlatStyle = 'Flat'
 $botao.FlatAppearance.BorderSize = 0
+$botao.Enabled = $false
 $form.Controls.Add($botao)
 $form.AcceptButton = $botao
+$aceite.Add_CheckedChanged({ if (-not $script:pronto) { $botao.Enabled = $aceite.Checked } })
 
 function Passo($i, $estado) {
     # estado: 'agora', 'ok' ou 'erro'
@@ -109,6 +139,7 @@ function AcharPy {
 
 function Instalar {
     $botao.Enabled = $false
+    $aceite.Enabled = $false
     $barra.Visible = $true
     $atual = 0
     try {
@@ -156,6 +187,15 @@ function Instalar {
             if (Test-Path $icone) { $a.IconLocation = $icone }
             $a.Save()
         }
+        # registra o aceite: o programa nao pede de novo na primeira vez que abrir
+        $cfgArq = Join-Path $env:USERPROFILE '.leads-cnpj.json'
+        $cfg = @{}
+        if (Test-Path $cfgArq) {
+            (Get-Content $cfgArq -Raw -Encoding UTF8 | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $cfg[$_.Name] = $_.Value }
+        }
+        $cfg['termos'] = $termosVersao
+        $cfg['termos_aceite'] = Get-Date -Format s
+        [IO.File]::WriteAllText($cfgArq, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding $false))
         Passo 3 'ok'
 
         $barra.Visible = $false

@@ -5,30 +5,88 @@ import json
 import threading
 from pathlib import Path
 
+import altair as alt
 import streamlit as st
 
 import leads
 
-st.set_page_config(page_title="Leads CNPJ", page_icon="🔎", layout="wide")
+AQUI = Path(__file__).parent
+st.set_page_config(page_title="Leads CNPJ", page_icon=str(AQUI / "docs" / "icone.png"), layout="wide",
+                   initial_sidebar_state="collapsed")
+AZUL, LARANJA = "#0B6E99", "#D35400"  # series dos graficos (validadas para daltonismo e contraste)
+LOGO = """<svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+<rect x="2" y="2" width="60" height="60" rx="13" fill="#16465C"/>
+<g fill="#ffffff" opacity=".55"><rect x="14" y="14" width="16" height="4" rx="2"/><rect x="33" y="14" width="8" height="4" rx="2"/>
+<rect x="44" y="14" width="7" height="4" rx="2"/><rect x="14" y="46" width="10" height="4" rx="2"/>
+<rect x="27" y="46" width="13" height="4" rx="2"/><rect x="43" y="46" width="8" height="4" rx="2"/></g>
+<rect x="10" y="26" width="44" height="12" rx="3" fill="#F6D44C"/>
+<g fill="#16465C"><rect x="14" y="30" width="16" height="4" rx="2"/><rect x="33" y="30" width="8" height="4" rx="2"/>
+<rect x="44" y="30" width="7" height="4" rx="2"/></g></svg>"""
 st.markdown("""
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;600;800&display=swap');
-.block-container { max-width: none; padding: 2.2rem 2.5rem 5rem; }
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] { display: none; }
+.block-container { max-width: none; padding: 1.4rem 2.5rem 5rem; }
 h1, h2, h3 { letter-spacing: -0.01em; }
+.marca { display: flex; align-items: center; gap: .8rem; }
+.marca .logo { width: 46px; height: 46px; flex: none; }
+.marca b { display: block; font-size: 1.6rem; line-height: 1.1; color: #16465C; }
+.marca span { color: #4A5A62; font-size: .92rem; }
 div.busca { font-size: clamp(1.6rem, 2.4vw, 2.4rem) !important; font-weight: 800; line-height: 1.25;
-             margin: 0 0 .6rem; max-width: 34ch; }
+            margin: 0 0 .6rem; max-width: 34ch; }
 .busca mark { background: linear-gradient(transparent 55%, #F6D44C 55%, #F6D44C 92%, transparent 92%);
               color: inherit; padding: 0 .1em; }
 .busca .vazio { color: #6B7A82; font-weight: 600; }
 .rodape { position: fixed; left: 0; right: 0; bottom: 0; z-index: 1000001; padding: .55rem 2.5rem;
           background: #F2F4F5; border-top: 1px solid #DCE2E5; font-size: .82rem; color: #4A5A62; }
 .rodape a { color: #16465C; }
+/* barra de carregamento no topo enquanto a tela trabalha. Comeca fora da tela e so entra apos .3s:
+   as atualizacoes rapidas (a cada 2s durante o download) nao piscam */
+.stApp[data-test-script-state="running"]::before {
+  content: ""; position: fixed; top: 0; left: -35%; height: 4px; width: 35%; z-index: 1000002;
+  background: #F6D44C; box-shadow: 0 0 0 1px #16465C33; animation: carregando 1.1s .3s ease-in-out infinite; }
+@keyframes carregando { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .stApp[data-test-script-state="running"]::before { animation: none; left: 0; width: 100%; opacity: .7; } }
 </style>""", unsafe_allow_html=True)
 
 
-# ---------- Pasta de dados ----------
+def rodape():
+    st.markdown(
+        f'<div class="rodape">Leads CNPJ {leads.VERSAO} · Desenvolvido por <b>Renan Streck Donato</b> · '
+        f'<a href="{leads.REPO}" target="_blank">GitHub</a> · '
+        '<a href="https://instagram.com/renanstreckdonato" target="_blank">Instagram</a> · '
+        '<a href="https://site.renandonato.online" target="_blank">site.renandonato.online</a> · '
+        f'<a href="{leads.REPO}/blob/main/TERMOS.md" target="_blank">Termos de uso</a></div>',
+        unsafe_allow_html=True)
+
+
+# ---------- Configuração deste computador ----------
 CFG = Path.home() / ".leads-cnpj.json"
-cfg = json.loads(CFG.read_text("utf-8")) if CFG.exists() else {}
+cfg = json.loads(CFG.read_text("utf-8-sig")) if CFG.exists() else {}  # o instalador grava com BOM
+
+
+def salvar_cfg(**mudancas):
+    cfg.update(mudancas)
+    CFG.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), "utf-8")
+
+
+st.markdown(f'<div class="marca">{LOGO}<div><b>Leads CNPJ</b><span>Empresas ativas com celular, '
+            'direto dos dados abertos da Receita Federal</span></div></div>', unsafe_allow_html=True)
+
+# ---------- Termos de uso: aceite antes do primeiro uso ----------
+if cfg.get("termos") != leads.TERMOS_VERSAO:
+    st.header("Antes de começar")
+    with st.container(height=420, border=True):
+        st.markdown((AQUI / "TERMOS.md").read_text("utf-8"))
+    li = st.checkbox("Li e aceito os termos de uso")
+    if st.button("Aceitar e continuar", type="primary", disabled=not li):
+        salvar_cfg(termos=leads.TERMOS_VERSAO, termos_aceite=datetime.datetime.now().isoformat(timespec="seconds"))
+        st.rerun()
+    rodape()
+    st.stop()
+
+# ---------- Pasta de dados ----------
 st.session_state.setdefault("pasta", cfg.get("dados", str(Path.home() / "leads-cnpj-dados")))
 
 
@@ -40,7 +98,7 @@ def escolher():
 
 pasta = Path(st.session_state.pasta)
 if str(pasta) != cfg.get("dados"):
-    CFG.write_text(json.dumps({"dados": str(pasta)}, ensure_ascii=False, indent=1), "utf-8")
+    salvar_cfg(dados=str(pasta))
 (pasta / "zips").mkdir(parents=True, exist_ok=True)
 
 
@@ -86,35 +144,41 @@ t = tarefa()
 prontos = list((pasta / "base").glob("estabele_*.parquet"))
 falta = leads.pendentes(pasta)
 
-# ---------- Barra lateral: pasta e situação da base ----------
-with st.sidebar:
-    st.title("Leads CNPJ")
-    st.caption("Empresas ativas com celular, direto dos dados abertos da Receita Federal.")
-    st.text_input("Pasta de dados", key="pasta", help="Onde ficam a base da Receita, o histórico e os segmentos.")
-    st.button("Escolher pasta…", on_click=escolher, width="stretch")
-    st.divider()
+# ---------- Faixa de situação: base, pasta e andamento ----------
+s1, s2 = st.columns([4, 1], vertical_alignment="center")
+with s1:
     if prontos:
         data = datetime.date.fromtimestamp(max(f.stat().st_mtime for f in prontos))
-        st.success(f"Base pronta, preparada em {data:%d/%m/%Y}.")
+        msg = f"Base pronta, preparada em {data:%d/%m/%Y}."
+        if falta and not t["rodando"]:
+            msg += f" {len(falta)} arquivo(s) esperando preparo na aba Base da Receita."
+        st.success(msg)
     else:
-        st.warning("Ainda sem base. Abra a aba **Base da Receita**.")
-    if falta and not t["rodando"]:
-        st.info(f"{len(falta)} arquivo(s) baixado(s) esperando preparo.")
-    andamento()
-    if t["erro"]:
-        st.error(t["erro"])
-    avisos = [m for m in t["log"] if "ignorad" in m]
-    if avisos and not t["rodando"]:
-        st.warning("\n\n".join(avisos))
+        st.warning("Ainda sem base. Comece pela aba **Base da Receita**.")
+with s2:
+    with st.popover("Pasta de dados", width="stretch"):
+        st.text_input("Pasta de dados", key="pasta", help="Onde ficam a base da Receita, o histórico e os segmentos.")
+        st.button("Escolher pasta…", on_click=escolher, width="stretch")
+andamento()
+if t["erro"]:
+    st.error(t["erro"])
+avisos = [m for m in t["log"] if "ignorad" in m]
+if avisos and not t["rodando"]:
+    st.warning("\n\n".join(avisos))
 
-abas = ["Buscar empresas", "Base da Receita", "Histórico", "Ajuda"]
+abas = ["Buscar empresas", "Estatísticas", "Base da Receita", "Histórico", "Ajuda"]
 if not prontos:
-    abas.insert(0, abas.pop(1))  # sem base, a primeira coisa a fazer é baixar
+    abas.insert(0, abas.pop(2))  # sem base, a primeira coisa a fazer é baixar
 tab = dict(zip(abas, st.tabs(abas)))
 
 
 # ---------- Aba: Base da Receita ----------
 with tab["Base da Receita"]:
+    sem_nome = [n for t_, n in (("municipio", "Municipios"), ("cnae", "Cnaes"))
+                if not any((pasta / "base").glob(f"{t_}_*.parquet"))]
+    if prontos and sem_nome:
+        st.warning(f"Falta {' e '.join(sem_nome)}: sem esse arquivo, os filtros mostram códigos em vez de nomes. "
+                   "Baixe e prepare abaixo.")
     c1, c2 = st.columns([3, 2], gap="large")
     with c1:
         st.subheader("Baixar arquivos da Receita")
@@ -135,7 +199,8 @@ with tab["Base da Receita"]:
                                  format_func=lambda n: f"{n} · {gb(arqs[n])}" + (" · já baixado" if tem(n) else ""),
                                  placeholder="Escolha os arquivos", help="Os arquivos necessários já vêm marcados.")
 
-        def baixar_todos(t, pasta=pasta, mes=mes, escolha=list(escolha), arqs=arqs):
+        # os pequenos primeiro: nomes de cidades e atividades chegam em segundos, nao depois de horas
+        def baixar_todos(t, pasta=pasta, mes=mes, escolha=sorted(escolha, key=arqs.get), arqs=arqs):
             for k, n in enumerate(escolha, 1):
                 leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k: t.update(
                     fracao=f / arqs[n], texto=f"Baixando {n} ({k} de {len(escolha)}): {gb(f)} de {gb(arqs[n])}"))
@@ -146,7 +211,7 @@ with tab["Base da Receita"]:
             st.rerun()
     with c2:
         st.subheader("Preparar a base")
-        st.write("Depois do download, a base precisa ser preparada uma vez. Leva alguns minutos.")
+        st.write("Depois do download, a base precisa ser preparada. Leva alguns minutos por arquivo.")
 
         def preparar(t, pasta=pasta):
             def aviso(m):
@@ -154,13 +219,26 @@ with tab["Base da Receita"]:
                 t["texto"] = m
             leads.preparar(pasta, aviso=aviso)
 
-        if st.button("Preparar base", type="primary", disabled=not falta or t["rodando"]):
+        if st.button(f"Preparar {len(falta)} arquivo(s)" if falta else "Preparar base", type="primary",
+                     disabled=not falta or t["rodando"]):
             em_segundo_plano(preparar)
             st.rerun()
         if not falta:
             st.caption("Nada esperando preparo.")
     st.caption("O site da Receita é lento: a base completa pode levar horas e ocupa alguns GB. "
                "Se a internet cair ou você fechar o programa, clique em Baixar de novo que continua de onde parou.")
+    with st.expander("Apagar a base e baixar de novo"):
+        st.write("Apaga os arquivos baixados e a base preparada, para baixar tudo do zero. Útil se algo deu errado "
+                 "ou para liberar espaço. O histórico de exportações e os segmentos salvos continuam.")
+        certeza = st.checkbox("Entendo que vou precisar baixar e preparar tudo de novo")
+        if st.button("Apagar a base", disabled=not certeza or t["rodando"]):
+            try:
+                leads.apagar_base(pasta)
+                st.cache_data.clear()
+                st.session_state.pop("df", None)
+                st.rerun()
+            except OSError as e:
+                st.error(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
 
 
 # ---------- Aba: Histórico ----------
@@ -178,14 +256,15 @@ with tab["Histórico"]:
 
 # ---------- Aba: Ajuda ----------
 with tab["Ajuda"]:
-    st.markdown("""
+    st.markdown(f"""
 **Primeira vez**
 
-1. Na aba **Base da Receita**, clique em **Baixar** e depois em **Preparar base**. Só precisa fazer uma vez por mês.
+1. Na aba **Base da Receita**, clique em **Baixar** e depois em **Preparar**. Só precisa fazer uma vez por mês.
 2. Na aba **Buscar empresas**, escolha o estado, a cidade e a atividade, e clique em **Buscar**.
 3. Confira a lista e clique em **Baixar lista de contatos**. O arquivo abre no Excel e entra em qualquer CRM.
 
 Cada lead baixado vai para o **Histórico** e não aparece de novo nas próximas buscas.
+A aba **Estatísticas** mostra um retrato das empresas da base: abertas, baixadas, porte e MEI.
 
 **Importar na [Prosa](https://prosa.cloud)**
 
@@ -199,7 +278,104 @@ Cada lead baixado vai para o **Histórico** e não aparece de novo nas próximas
 
 Use a lista só para contato profissional, identifique-se e pare quando pedirem. MEI é pessoa física: ali a LGPD
 vale por inteiro. Não faça disparo em massa no WhatsApp para quem nunca falou com você.
+Leia os [termos de uso]({leads.REPO}/blob/main/TERMOS.md).
 """)
+
+if prontos:
+    @st.cache_data(show_spinner="Carregando filtros...")
+    def opcoes(p, _versao):
+        return leads.opcoes(p)
+
+    versao_base = max(f.stat().st_mtime for f in (pasta / "base").glob("*.parquet"))
+    locais, cnaes = opcoes(str(pasta), versao_base)
+    mun_todos = {f"{n} ({uf})": cod for uf, cod, n in locais}
+    rot_cnae = {f"{d} ({c})": c for c, d in cnaes}
+
+
+# ---------- Aba: Estatísticas ----------
+@st.cache_data(show_spinner="Calculando as estatísticas... na base completa pode levar alguns segundos.")
+def estatisticas(p, ufs, municipios, _versao):
+    return leads.estatisticas(p, ufs, municipios)
+
+
+def barras(df, campo, titulo):
+    """Barras horizontais de uma serie so, da maior para a menor, com o numero no fim."""
+    base = alt.Chart(df).encode(y=alt.Y(f"{campo}:N", sort="-x", title=None),
+                                x=alt.X("n:Q", title=titulo, axis=alt.Axis(format=",d", grid=False)),
+                                tooltip=[alt.Tooltip(f"{campo}:N", title=" "), alt.Tooltip("n:Q", format=",d", title="Total")])
+    grafico = (base.mark_bar(color=AZUL, cornerRadiusEnd=4, height={"band": 0.7})
+               + base.mark_text(align="left", dx=4, color="#1E2A30").encode(text=alt.Text("n:Q", format=",d")))
+    st.altair_chart(grafico.properties(height=max(120, 34 * len(df))).configure_view(stroke=None), width="stretch")
+
+
+with tab["Estatísticas"]:
+    if not prontos:
+        st.info("Primeiro baixe e prepare a base na aba **Base da Receita**.")
+    else:
+        f1, f2 = st.columns(2)
+        e_ufs = f1.multiselect("Estado (UF)", sorted({l[0] for l in locais}), key="e_ufs",
+                               placeholder="Brasil inteiro")
+        e_mun = f2.multiselect("Cidade", [m for m in sorted(mun_todos) if m[-3:-1] in e_ufs], key="e_mun",
+                               disabled=not e_ufs, placeholder="Todas as cidades do estado")
+        try:
+            est = estatisticas(str(pasta), tuple(e_ufs), tuple(mun_todos[m] for m in e_mun), versao_base)
+        except Exception as e:
+            st.error(f"Não consegui calcular: {e}")
+            est = None
+        if est:
+            num = lambda v: f"{int(v):,}".replace(",", ".")
+            j = est["janelas"].iloc[0]
+            sit = dict(zip(est["situacao"].situacao, est["situacao"].n)) if "situacao" in est else {}
+            k = st.columns(5)
+            k[0].metric("Empresas ativas", num(j.ativas))
+            k[1].metric("Abertas nos últimos 30 dias", num(j.d30))
+            k[2].metric("Abertas em 12 meses", num(j.d365))
+            if sit:
+                k[3].metric("Baixadas (extintas)", num(sit.get("08", 0)), help="Total na base, de todos os anos.")
+                k[4].metric("Inativas", num(sum(sit.get(c, 0) for c in ("03", "04", "01"))),
+                            help="Suspensas, inaptas e nulas: existem no cadastro, mas não estão ativas.")
+            else:
+                st.info("Para ver baixadas e inativas, prepare a base de novo na aba **Base da Receita**.")
+
+            g1, g2 = st.columns(2, gap="large")
+            with g1:
+                if "mensal" in est and not est["mensal"].empty:
+                    st.subheader("Abertas e baixadas por mês")
+                    m = est["mensal"].rename(columns={"abertas": "Abertas", "baixadas": "Baixadas"}) \
+                        .melt("mes", var_name="Movimento", value_name="n")
+                    linha = alt.Chart(m).mark_line(strokeWidth=2, point=alt.OverlayMarkDef(size=40)).encode(
+                        x=alt.X("yearmonth(mes):T", title=None, axis=alt.Axis(format="%m/%Y", grid=False)),
+                        y=alt.Y("n:Q", title=None, axis=alt.Axis(format=",d", tickMinStep=1)),
+                        color=alt.Color("Movimento:N", scale=alt.Scale(domain=["Abertas", "Baixadas"],
+                                                                         range=[AZUL, LARANJA]),
+                                        legend=alt.Legend(orient="top", title=None)),
+                        tooltip=[alt.Tooltip("yearmonth(mes):T", title="Mês", format="%m/%Y"), "Movimento:N",
+                                 alt.Tooltip("n:Q", format=",d", title="Empresas")])
+                    st.altair_chart(linha.properties(height=300).configure_view(stroke=None), width="stretch")
+                if sit:
+                    st.subheader("Situação no cadastro")
+                    barras(est["situacao"].assign(situacao=est["situacao"].situacao.map(leads.SITUACOES)
+                                                  .fillna("Outra")), "situacao", "Estabelecimentos")
+            with g2:
+                if "mei" in est:
+                    st.subheader("MEI")
+                    mei = dict(zip(est["mei"].mei, est["mei"].n))
+                    tot = max(1, sum(mei.values()))
+                    c = st.columns(2)
+                    c[0].metric("MEI", num(mei.get(True, 0)), f"{100 * mei.get(True, 0) / tot:.0f}% das ativas",
+                                delta_color="off", delta_arrow="off")
+                    c[1].metric("Não MEI", num(mei.get(False, 0)), f"{100 * mei.get(False, 0) / tot:.0f}% das ativas",
+                                delta_color="off", delta_arrow="off")
+                if "porte" in est:
+                    st.subheader("Porte das empresas ativas")
+                    barras(est["porte"].assign(porte=est["porte"].porte.map(leads.PORTES).fillna("Não informado"))
+                           .groupby("porte", as_index=False).n.sum(), "porte", "Empresas")
+                st.subheader("Atividades mais comuns")
+                barras(est["cnae"], "atividade", "Empresas ativas")
+            with st.expander("Ver os números em tabela"):
+                for nome, df in est.items():
+                    st.caption(nome)
+                    st.dataframe(df, hide_index=True)
 
 
 # ---------- Aba: Buscar empresas ----------
@@ -207,13 +383,6 @@ with tab["Buscar empresas"]:
     if not prontos:
         st.info("Primeiro baixe e prepare a base na aba **Base da Receita**.")
     else:
-        @st.cache_data(show_spinner="Carregando filtros...")
-        def opcoes(p, _versao):
-            return leads.opcoes(p)
-
-        locais, cnaes = opcoes(str(pasta), max(f.stat().st_mtime for f in (pasta / "base").glob("*.parquet")))
-        mun_todos = {f"{n} ({uf})": cod for uf, cod, n in locais}
-        rot_cnae = {f"{d} ({c})": c for c, d in cnaes}
         OPCOES = {"f_ufs": {l[0] for l in locais}, "f_mun": set(mun_todos), "f_cnae": set(rot_cnae),
                   "f_portes": set(leads.PORTES)}
         PADRAO = {"f_ufs": [], "f_mun": [], "f_cnae": [], "f_cnae_sec": False, "f_portes": [], "f_mei": "Todos",
@@ -279,7 +448,7 @@ with tab["Buscar empresas"]:
                     st.warning("Escolha ao menos um estado ou uma atividade; sem filtro a lista teria milhões de linhas.")
                 else:
                     try:
-                        with st.spinner("Buscando..."):
+                        with st.spinner("Buscando empresas... na base completa pode levar alguns segundos."):
                             st.session_state.df = leads.consultar(
                                 pasta, ufs, [mun_todos[m] for m in municipios], [rot_cnae[c] for c in cnae_sel],
                                 cnae_sec, portes, {"Todos": None, "Só MEI": True, "Sem MEI": False}[mei],
@@ -321,21 +490,13 @@ with tab["Buscar empresas"]:
 
                 d1, d2 = st.columns(2)
                 d1.download_button("Baixar lista de contatos", st.session_state.csv[0], "leads_cnpj_contatos.csv",
-                                   "text/csv", type="primary", disabled=df.empty, on_click=registrar,
-                                   width="stretch",
+                                   "text/csv", type="primary", disabled=df.empty, on_click=registrar, width="stretch",
                                    help="Guarda estes leads no histórico; eles não aparecem de novo nas próximas buscas.")
                 d2.download_button("Baixar planilha de conferência", st.session_state.csv[1],
-                                   "leads_cnpj_conferencia.csv", "text/csv", disabled=df.empty,
-                                   width="stretch", help="Com CNPJ, cidade e CNAE. Não entra no histórico.")
+                                   "leads_cnpj_conferencia.csv", "text/csv", disabled=df.empty, width="stretch",
+                                   help="Com CNPJ, cidade e CNAE. Não entra no histórico.")
                 if st.session_state.get("baixou"):
                     st.success(f"{len(df)} leads guardados no histórico. O arquivo está na sua pasta Downloads. "
                                "Para importar na Prosa, veja a aba **Ajuda**.")
 
-
-st.markdown(
-    f'<div class="rodape">Leads CNPJ {leads.VERSAO} · Desenvolvido por <b>Renan Streck Donato</b> · '
-    f'<a href="{leads.REPO}" target="_blank">GitHub</a> · '
-    '<a href="https://instagram.com/renanstreckdonato" target="_blank">Instagram</a> · '
-    '<a href="https://site.renandonato.online" target="_blank">site.renandonato.online</a> · '
-    'Software livre (MIT). Use os dados com responsabilidade e respeite a LGPD.</div>',
-    unsafe_allow_html=True)
+rodape()

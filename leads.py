@@ -19,7 +19,8 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.4.0"
+VERSAO = "1.5.0"
+TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
 # Layout dos arquivos da Receita (sem cabecalho, separador ';', latin-1).
@@ -60,6 +61,17 @@ SELECT = {
 }
 
 PORTES = {"01": "Microempresa", "03": "Pequeno porte", "05": "Demais", "00": "Não informado"}
+SITUACOES = {"02": "Ativa", "03": "Suspensa", "04": "Inapta", "08": "Baixada", "01": "Nula"}
+
+# Contagem de todos os estabelecimentos (nao so os ativos), para as estatisticas.
+# Meses so dos ultimos 2 anos: mantem o resumo pequeno.
+RESUMO = """SELECT situacao, uf, municipio,
+    CASE WHEN ini >= date_trunc('month', current_date) - INTERVAL 24 MONTH THEN date_trunc('month', ini) END AS mes_abertura,
+    CASE WHEN sit >= date_trunc('month', current_date) - INTERVAL 24 MONTH THEN date_trunc('month', sit) END AS mes_situacao,
+    count(*) AS n
+    FROM (SELECT situacao, uf, municipio, try_strptime(data_inicio, '%Y%m%d') AS ini,
+                 try_strptime(data_situacao, '%Y%m%d') AS sit FROM src)
+    GROUP BY ALL"""
 
 
 def _q(p):
@@ -77,7 +89,10 @@ def pendentes(pasta):
     out = []
     for z in sorted((pasta / "zips").glob("*.zip")):
         t = _tipo(z.name)
-        if t and not (pasta / "base" / f"{t}_{z.stem}.parquet").exists():
+        base = pasta / "base"
+        # estabelecimentos tambem precisam do resumo (bases de versoes antigas nao tem)
+        if t and not ((base / f"{t}_{z.stem}.parquet").exists() and
+                      (t != "estabele" or (base / f"resumo_{z.stem}.parquet").exists())):
             out.append(z)
     return out
 
@@ -101,6 +116,8 @@ def preparar(pasta, aviso=print):
         cols = ", ".join(f"'{c}': 'VARCHAR'" for c in LAYOUT[t])
         destino = base / f"{t}_{z.stem}.parquet"
         parcial = destino.with_suffix(".parcial")
+        resumo = base / f"resumo_{z.stem}.parquet"
+        resumo_parcial = resumo.with_suffix(".parcial")
         try:
             con.execute(f"""CREATE OR REPLACE TEMP VIEW src AS SELECT * FROM read_csv('{_q(csv)}',
                 sep=';', quote='"', escape='"', header=false, encoding='latin-1', auto_detect=false,
@@ -122,10 +139,14 @@ def preparar(pasta, aviso=print):
             if linhas > lidas:
                 aviso(f"{z.name}: {linhas - lidas:,} linha(s) com defeito foram ignoradas.".replace(",", "."))
             con.execute(f"COPY ({SELECT[t]}) TO '{_q(parcial)}' (FORMAT parquet)")
+            if t == "estabele":
+                con.execute(f"COPY ({RESUMO}) TO '{_q(resumo_parcial)}' (FORMAT parquet)")
+                resumo_parcial.replace(resumo)
             parcial.replace(destino)
         finally:
             csv.unlink(missing_ok=True)
             parcial.unlink(missing_ok=True)
+            resumo_parcial.unlink(missing_ok=True)
     con.close()
     _repetidos(pasta, aviso)
     return len(list(base.glob("estabele_*.parquet")))
@@ -235,6 +256,57 @@ def csv_conferencia(df):
     """CSV com todas as colunas da busca (CNPJ, cidade, CNAE), so para conferir."""
     return _csv(df)
 
+
+
+def estatisticas(pasta, ufs=(), municipios=()):
+    """Numeros da base para o painel. Cada item e um DataFrame; item ausente quando falta o arquivo."""
+    b = _q(Path(pasta) / "base")
+    onde, p = ["true"], []
+    if ufs:
+        onde.append("e.uf IN (SELECT unnest(?))"); p.append(list(ufs))
+    if municipios:
+        onde.append("ltrim(e.municipio, '0') IN (SELECT ltrim(unnest(?), '0'))"); p.append(list(municipios))
+    w = " AND ".join(onde)
+    hoje = datetime.date.today()
+    out = {}
+    with duckdb.connect() as con:
+        q = lambda sql, vezes=1: con.execute(sql, p * vezes).df()  # filtro repetido = parametros repetidos
+        out["janelas"] = q(f"""SELECT count(*) AS ativas,
+            count(*) FILTER (WHERE abertura > DATE '{hoje}' - 30) AS d30,
+            count(*) FILTER (WHERE abertura > DATE '{hoje}' - 90) AS d90,
+            count(*) FILTER (WHERE abertura > DATE '{hoje}' - 365) AS d365
+            FROM read_parquet('{b}/estabele_*.parquet') e WHERE {w}""")
+        if _tem(pasta, "resumo"):
+            out["situacao"] = q(f"""SELECT situacao, sum(n)::BIGINT AS n FROM read_parquet('{b}/resumo_*.parquet') e
+                WHERE {w} GROUP BY 1 ORDER BY 2 DESC""")
+            out["mensal"] = q(f"""SELECT mes, sum(abertas)::BIGINT AS abertas, sum(baixadas)::BIGINT AS baixadas FROM (
+                  SELECT mes_abertura AS mes, n AS abertas, 0 AS baixadas FROM read_parquet('{b}/resumo_*.parquet') e
+                    WHERE {w} AND mes_abertura IS NOT NULL
+                  UNION ALL
+                  SELECT mes_situacao, 0, n FROM read_parquet('{b}/resumo_*.parquet') e
+                    WHERE {w} AND situacao = '08' AND mes_situacao IS NOT NULL)
+                WHERE mes < date_trunc('month', current_date) GROUP BY 1 ORDER BY 1""", 2)
+        if _tem(pasta, "empresa"):
+            out["porte"] = q(f"""SELECT coalesce(emp.porte, '00') AS porte, count(*) AS n
+                FROM read_parquet('{b}/estabele_*.parquet') e
+                LEFT JOIN read_parquet('{b}/empresa_*.parquet') emp USING (cnpj_basico) WHERE {w} GROUP BY 1""")
+        if _tem(pasta, "simples"):
+            out["mei"] = q(f"""SELECT EXISTS (SELECT 1 FROM read_parquet('{b}/simples_*.parquet') s
+                WHERE s.cnpj_basico = e.cnpj_basico) AS mei, count(*) AS n
+                FROM read_parquet('{b}/estabele_*.parquet') e WHERE {w} GROUP BY 1""")
+        cnae = (f"LEFT JOIN read_parquet('{b}/cnae_*.parquet') c ON c.codigo = e.cnae" if _tem(pasta, "cnae") else "")
+        out["cnae"] = q(f"""SELECT {'coalesce(c.descricao, e.cnae)' if cnae else 'e.cnae'} AS atividade, count(*) AS n
+            FROM read_parquet('{b}/estabele_*.parquet') e {cnae} WHERE {w} GROUP BY 1 ORDER BY 2 DESC LIMIT 10""")
+    return out
+
+
+def apagar_base(pasta):
+    """Apaga os arquivos baixados e a base preparada, para baixar tudo de novo.
+    Historico e segmentos ficam: eles nao vem da Receita."""
+    import shutil
+    for sub in ("zips", "base"):
+        shutil.rmtree(Path(pasta) / sub, ignore_errors=False) if (Path(pasta) / sub).exists() else None
+    (Path(pasta) / "zips").mkdir(parents=True)
 
 # ---- Historico de exportacoes e segmentos salvos (uso individual, dentro da pasta de dados) ----
 def _slug(texto):
@@ -355,6 +427,7 @@ def baixar(pasta, mes, nome, tamanho, progresso=lambda feito: None):
     t = _tipo(nome)
     if t:
         (Path(pasta) / "base" / f"{t}_{Path(nome).stem}.parquet").unlink(missing_ok=True)
+        (Path(pasta) / "base" / f"resumo_{Path(nome).stem}.parquet").unlink(missing_ok=True)
 
 
 def escolher_pasta(inicial):

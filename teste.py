@@ -1,5 +1,6 @@
 """Auto-teste com arquivos sinteticos no layout da Receita:  python teste.py"""
 import datetime
+import json
 import time
 import tempfile
 import zipfile
@@ -15,7 +16,7 @@ def est(basico, ordem, fantasia, sit, inicio, cnae, uf, mun, ddd1, tel1, email, 
 
 
 ESTAB = [
-    est("11111111", "0001", "CLÍNICA SÃO JOÃO", "02", "20261101", "8630503", "RS", "8869", "55", "99991111", "A@X.COM"),
+    est("11111111", "0001", "CLÍNICA SÃO JOÃO", "02", (datetime.date.today() - datetime.timedelta(10)).strftime("%Y%m%d"), "8630503", "RS", "8869", "55", "99991111", "A@X.COM"),
     est("22222222", "0001", "", "02", "20150101", "6821801", "RS", "8869", "55", "34301111", "b@x.com", ddd2="0055", tel2="988882222"),
     est("33333333", "0001", "BAIXADA", "08", "20100101", "8630503", "RS", "8869", "55", "999993333", ""),   # baixada: fora
     est("44444444", "0001", "SO FIXO", "02", "20200101", "8630503", "RS", "8869", "55", "34304444", ""),    # sem celular: fora
@@ -43,6 +44,16 @@ with tempfile.TemporaryDirectory() as d:
     assert any("1 linha(s) com defeito" in m for m in avisos), avisos             # linha quebrada e contada
     locais, cnaes = leads.opcoes(p)
     assert ("RS", "8869", "Sao Borja") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
+
+    st = leads.estatisticas(p, ufs=["RS"])
+    sit = dict(zip(st["situacao"].situacao, st["situacao"].n))
+    assert sit["08"] == 1 and sit["02"] == 8, sit                                       # baixada so aparece no resumo
+    j = st["janelas"].iloc[0]
+    assert j.ativas == 8 and j.d30 == 1 and j.d365 == 1, j                              # clinica aberta ha 10 dias
+    assert dict(zip(st["mei"].mei, st["mei"].n)) == {True: 1, False: 7}
+    assert st["porte"].n.sum() == 8 and st["cnae"].iloc[0].atividade == "Atividade médica ambulatorial"
+    assert set(st["mensal"].columns) == {"mes", "abertas", "baixadas"}
+    assert leads.estatisticas(p, municipios=["8105"])["janelas"].iloc[0].ativas == 1     # filtro por cidade
 
     rs = leads.consultar(p, ufs=["RS"])
     assert sorted(rs.numero) == ["5555988882222", "5555999991111"], rs.numero.tolist()   # 9 inserido; 2o telefone usado
@@ -101,6 +112,11 @@ with tempfile.TemporaryDirectory() as d:
     except ValueError as e:
         assert "corrompido" in str(e)
     assert not (p / "zips" / "Estabelecimentos8.zip").exists()
+
+    # apagar a base: some o que veio da Receita, fica o historico e os segmentos
+    leads.apagar_base(p)
+    assert leads.pendentes(p) == [] and not (p / "base").exists() and (p / "zips").is_dir()
+    assert leads.historico(p) and leads.segmentos(p)
 
 # ---- download: servidor WebDAV falso com Range, e retomada apos queda ----
 import http.server, io, os, threading
@@ -176,7 +192,11 @@ with tempfile.TemporaryDirectory() as d:
     streamlit.delta_generator._use_warning_has_been_displayed = True
     at = AppTest.from_file(tela, default_timeout=60).run()
     assert not at.exception, at.exception
-    [b for b in at.button if b.label == "Preparar base"][0].click().run()
+    assert [b for b in at.button if b.label == "Aceitar e continuar"][0].disabled             # termos antes de tudo
+    at.checkbox[0].check().run()
+    [b for b in at.button if b.label == "Aceitar e continuar"][0].click().run()
+    assert json.loads((Path(d) / ".leads-cnpj.json").read_text("utf-8"))["termos"] == leads.TERMOS_VERSAO
+    [b for b in at.button if b.label.startswith("Preparar")][0].click().run()
     for _ in range(120):                                                    # preparo roda em segundo plano
         if any("Base pronta" in s.value for s in at.success):
             break
@@ -192,4 +212,8 @@ with tempfile.TemporaryDirectory() as d:
     assert len(at.dataframe[0].value) == 20
     [m for m in at.multiselect if m.label == "Estado (UF)"][0].unselect("RS").run()
     assert any("mudou os filtros" in i.value for i in at.info)
+    assert any(m.label == "Empresas ativas" and m.value == "120" for m in at.metric)    # aba Estatisticas
+# o aceite gravado pelo programa e pelo instalador usa a versao escrita no TERMOS.md
+import re
+assert re.search(r"Versão: (\S+)", Path(__file__).with_name("TERMOS.md").read_text("utf-8"))[1] == leads.TERMOS_VERSAO
 print("ok")

@@ -29,3 +29,4 @@ jobs:
           Invoke-Expression $codigo
           Passo 0 'agora'; Passo 0 'ok'; Passo 1 'erro'
           if ($etapas[0].ForeColor.G -ne 120) { throw 'etapa 0 nao ficou verde' }
+          if ($botao.Enabled) { throw 'instalar liberado sem aceitar os termos' }
