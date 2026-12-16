@@ -117,6 +117,26 @@ with tempfile.TemporaryDirectory() as d:
     leads.apagar_base(p)
     assert leads.pendentes(p) == [] and not (p / "base").exists() and (p / "zips").is_dir()
     assert leads.historico(p) and leads.segmentos(p)
+    (p / "outra coisa.txt").write_text("do usuario")
+    leads.zerar(p)                            # zerar: so as pastas do programa, o resto da pasta fica
+    assert not leads.historico(p) and not leads.segmentos(p) and (p / "outra coisa.txt").exists()
+
+# ---- guia e atualizacao ----
+assert leads.conjunto("Estabelecimentos7.zip") == "Estabelecimentos" and leads.conjunto("Socios0.zip") == "Socios"
+assert leads.conjunto("cnpj.tar.gz") is None
+assert all(leads.conjunto(f"{c}.zip") for c, _, usa in leads.CONJUNTOS if usa)
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d)
+    (p / "novo.py").write_text('VERSAO = "99.0.0"\n'); (p / "velho.py").write_text(f'VERSAO = "{leads.VERSAO}"\n')
+    assert leads.versao_remota((p / "novo.py").as_uri()) == "99.0.0"
+    assert leads.versao_remota((p / "velho.py").as_uri()) is None
+    assert leads.versao_remota((p / "nao-existe.py").as_uri()) is None             # sem internet: segue a vida
+    with zipfile.ZipFile(p / "main.zip", "w") as z:
+        z.writestr("leads-cnpj-main/app.py", "nova")
+        z.writestr("leads-cnpj-main/requirements.txt", "")
+    (p / "programa").mkdir(); (p / "programa" / "app.py").write_text("velha"); (p / "programa" / "meu.txt").write_text("x")
+    leads.atualizar(p / "programa", (p / "main.zip").as_uri())
+    assert (p / "programa" / "app.py").read_text() == "nova" and (p / "programa" / "meu.txt").exists()
 
 # ---- download: servidor WebDAV falso com Range, e retomada apos queda ----
 import http.server, io, os, threading
@@ -196,6 +216,11 @@ with tempfile.TemporaryDirectory() as d:
     at.checkbox[0].check().run()
     [b for b in at.button if b.label == "Aceitar e continuar"][0].click().run()
     assert json.loads((Path(d) / ".leads-cnpj.json").read_text("utf-8"))["termos"] == leads.TERMOS_VERSAO
+    assert at.header[0].value == "Primeiros passos" and at.checkbox(key="guia_Estabelecimentos").disabled
+    [b for b in at.button if b.label == "Começar"][0].click().run()                   # guia so na primeira vez
+    assert json.loads((Path(d) / ".leads-cnpj.json").read_text("utf-8"))["guia"] is True
+    at.run()
+    assert not any(h.value == "Primeiros passos" for h in at.header)
     [b for b in at.button if b.label.startswith("Preparar")][0].click().run()
     for _ in range(120):                                                    # preparo roda em segundo plano
         if any("Base pronta" in s.value for s in at.success):
@@ -213,6 +238,13 @@ with tempfile.TemporaryDirectory() as d:
     [m for m in at.multiselect if m.label == "Estado (UF)"][0].unselect("RS").run()
     assert any("mudou os filtros" in i.value for i in at.info)
     assert any(m.label == "Empresas ativas" and m.value == "120" for m in at.metric)    # aba Estatisticas
+    zerar = lambda: [b for b in at.button if b.label == "Zerar o programa"][0]
+    assert zerar().disabled
+    at.checkbox(key="certeza_zerar").check().run()
+    zerar().click().run()                                                   # volta aos termos, sem base
+    assert not at.exception, at.exception
+    assert any(b.label == "Aceitar e continuar" for b in at.button) and not (Path(d) / ".leads-cnpj.json").exists()
+    assert not (p / "base").exists()
 # o aceite gravado pelo programa e pelo instalador usa a versao escrita no TERMOS.md
 import re
 assert re.search(r"Versão: (\S+)", Path(__file__).with_name("TERMOS.md").read_text("utf-8"))[1] == leads.TERMOS_VERSAO

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.5.0"
+VERSAO = "1.6.0"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
@@ -35,6 +35,31 @@ LAYOUT = {
     "cnae": ["codigo", "descricao"],
     "municipio": ["codigo", "descricao"],
 }
+
+# Conjuntos de dados da Receita, na ordem do guia. (nome no inicio do arquivo, o que traz, se o programa usa)
+CONJUNTOS = [
+    ("Estabelecimentos", "Obrigatório. Um registro por endereço de empresa (matriz e filiais): CNPJ completo, "
+     "nome fantasia, situação (ativa, baixada, inapta...), data de abertura, atividade principal e secundárias, "
+     "endereço, telefones e e-mail. É daqui que saem os leads.", True),
+    ("Empresas", "Razão social, porte (micro, pequena ou demais), natureza jurídica e capital social. "
+     "Sem ele não dá para filtrar por porte nem mostrar a razão social.", True),
+    ("Simples", "Quem é optante do Simples Nacional e quem é MEI, com as datas de entrada e saída. "
+     "Sem ele não dá para filtrar MEI.", True),
+    ("Municipios", "Nomes das cidades. Sem ele as cidades aparecem como código.", True),
+    ("Cnaes", "Nomes das atividades econômicas (CNAE). Sem ele as atividades aparecem como código.", True),
+    ("Socios", "Sócios e administradores, com nome e parte do CPF. O programa não usa: por privacidade, "
+     "nunca mostra nem exporta sócios.", False),
+    ("Naturezas", "Nomes das naturezas jurídicas (LTDA, empresário individual...).", False),
+    ("Qualificacoes", "Nomes das qualificações de sócios e responsáveis.", False),
+    ("Motivos", "Motivos da situação cadastral (por que foi baixada, por exemplo).", False),
+    ("Paises", "Nomes dos países, para empresas com endereço no exterior.", False),
+]
+
+
+def conjunto(nome):
+    """Nome do conjunto de um arquivo da Receita (Empresas3.zip -> Empresas), ou None."""
+    return next((c for c, _, _ in CONJUNTOS if nome.lower().startswith(c.lower())), None)
+
 
 # Celular no padrao da Prosa (55 + DDD + 9 digitos); fixo e numero invalido viram NULL.
 CEL = """CASE
@@ -307,6 +332,71 @@ def apagar_base(pasta):
     for sub in ("zips", "base"):
         shutil.rmtree(Path(pasta) / sub, ignore_errors=False) if (Path(pasta) / sub).exists() else None
     (Path(pasta) / "zips").mkdir(parents=True)
+
+def zerar(pasta):
+    """Deixa o programa como novo: apaga base, downloads, historico e segmentos.
+    So as subpastas do programa: a pasta de dados pode ter sido escolhida pelo usuario e ter outras coisas."""
+    import shutil
+    for sub in ("zips", "base", "historico", "segmentos"):
+        if (Path(pasta) / sub).exists():
+            shutil.rmtree(Path(pasta) / sub)
+
+
+# ---- Atualizacao do programa a partir do GitHub ----
+RAW = "https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/leads.py"
+ZIP = REPO + "/archive/refs/heads/main.zip"
+
+
+def _ver(v):
+    return tuple(int(x) for x in v.split("."))
+
+
+def versao_remota(url=RAW):
+    """Versao publicada no GitHub se for mais nova que esta; None se igual, mais velha ou sem internet."""
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            v = re.search(r'^VERSAO = "([\d.]+)"', r.read().decode("utf-8"), re.M).group(1)
+        return v if _ver(v) > _ver(VERSAO) else None
+    except Exception:
+        return None
+
+
+def atualizar(destino, url=ZIP):
+    """Baixa o programa do GitHub, copia por cima de destino e instala as dependencias.
+    Dados e configuracao ficam fora da pasta do programa, entao nao sao tocados."""
+    import io
+    import shutil
+    import subprocess
+    import sys
+    import tempfile
+    with urllib.request.urlopen(url, timeout=60) as r:
+        dados = r.read()
+    with tempfile.TemporaryDirectory() as tmp:
+        zipfile.ZipFile(io.BytesIO(dados)).extractall(tmp)
+        raiz = next(Path(tmp).iterdir())  # o GitHub poe tudo dentro de leads-cnpj-main/
+        shutil.copytree(raiz, destino, dirs_exist_ok=True)
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "-r", str(Path(destino) / "requirements.txt")],
+                       capture_output=True, text=True)
+    if r.returncode:
+        raise RuntimeError("Não consegui instalar as dependências: " + (r.stderr or r.stdout)[-500:])
+
+
+def reiniciar(app, porta):
+    """Abre um servidor novo (em outra janela, no Windows) e encerra este.
+    O navegador reconecta sozinho quando o novo sobe."""
+    import os
+    import subprocess
+    import sys
+    # espera este processo sair e liberar a porta antes de subir o novo
+    espera = "import sys, time, subprocess; time.sleep(3); sys.exit(subprocess.call(sys.argv[1:]))"
+    cmd = [sys.executable, "-c", espera, sys.executable, "-m", "streamlit", "run", str(app),
+           "--server.port", str(porta), "--server.headless", "true"]
+    if os.name == "nt":
+        subprocess.Popen(cmd, cwd=Path(app).parent, creationflags=subprocess.CREATE_NEW_CONSOLE)
+    else:
+        subprocess.Popen(cmd, cwd=Path(app).parent, start_new_session=True)
+    threading.Timer(1.5, os._exit, [0]).start()  # da tempo da tela mostrar o aviso
+
 
 # ---- Historico de exportacoes e segmentos salvos (uso individual, dentro da pasta de dados) ----
 def _slug(texto):

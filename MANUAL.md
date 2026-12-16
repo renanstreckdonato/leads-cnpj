@@ -17,9 +17,26 @@ Sempre que quiser usar, abra o `iniciar.bat`. A janela preta precisa ficar abert
 
 Na primeira vez, o programa mostra os [termos de uso](TERMOS.md). Leia e aceite para continuar.
 
-- **Pasta de dados** (botão no alto, à direita): onde ficam a base da Receita, o histórico e os segmentos salvos. Use **Escolher pasta…** para trocar, por exemplo, para um disco com mais espaço.
+Em seguida vem o **guia inicial**, só na primeira vez. Ele explica o que tem em cada conjunto de dados da Receita e deixa marcar o que baixar:
 
-A tela tem cinco abas: **Buscar empresas**, **Estatísticas**, **Base da Receita**, **Histórico** e **Ajuda**.
+| Conjunto | O que tem | Precisa? |
+|---|---|---|
+| Estabelecimentos | CNPJ, nome fantasia, situação, data de abertura, atividade, endereço, telefones e e-mail | Sim, é de onde saem os leads |
+| Empresas | Razão social, porte, natureza jurídica, capital social | Para filtrar por porte |
+| Simples | Optantes do Simples Nacional e MEI | Para filtrar MEI |
+| Municipios | Nomes das cidades | Para ver cidades pelo nome |
+| Cnaes | Nomes das atividades | Para ver atividades pelo nome |
+| Socios, Naturezas, Qualificacoes, Motivos, Paises | Sócios e tabelas de códigos | Não: o programa não usa |
+
+A tela tem seis abas: **Buscar empresas**, **Estatísticas**, **Base da Receita**, **Histórico**, **Configurações** e **Ajuda**.
+
+## Configurações
+
+- **Pasta de dados**: onde ficam a base da Receita, o histórico e os segmentos salvos. Use **Escolher pasta…** para trocar, por exemplo, para um disco com mais espaço.
+- **Atualizar o programa**: quando sai uma versão nova, aparece o botão **Atualizar e reiniciar**. O programa baixa a versão nova, reinicia e a página volta sozinha. Seus dados não são tocados.
+- **Apagar a base e baixar de novo**: apaga os downloads e a base preparada. O histórico e os segmentos continuam.
+- **Zerar o programa**: deixa como recém-instalado, sem base, histórico, segmentos nem configurações.
+- **Ver o guia inicial de novo**.
 
 ## Passo 1: Base da Receita
 
@@ -76,6 +93,6 @@ Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente. 
 | "Não consegui falar com o site da Receita" | O site está fora do ar ou a internet caiu. Tente mais tarde. |
 | "O layout não bate com o esperado" | A Receita mudou o arquivo. Abra um chamado no GitHub do projeto. |
 | A busca não traz ninguém | Tire filtros, ou desmarque "Ocultar leads que já exportei" para conferir. |
-| Quer recomeçar do zero | Na aba **Base da Receita**, abra **Apagar a base e baixar de novo**. O histórico e os segmentos continuam. |
+| Quer recomeçar do zero | Em **Configurações**, use **Apagar a base** (mantém histórico e segmentos) ou **Zerar o programa** (apaga tudo). |
 | Cidades aparecem como número | Falta o arquivo **Municipios**. Baixe e prepare na aba **Base da Receita**. |
 | A janela preta fechou sozinha | Abra o `iniciar.bat` de novo. Se repetir, tire uma foto e abra um chamado no GitHub do projeto. |

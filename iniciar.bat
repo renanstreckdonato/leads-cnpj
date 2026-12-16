@@ -11,27 +11,9 @@ if errorlevel 1 goto :sem_python
 if exist "%VENV%\Scripts\python.exe" goto :abrir
 echo Preparando o programa pela primeira vez. Isso leva alguns minutos, aguarde...
 py -3 -m venv "%VENV%"
-if errorlevel 1 goto :python_manual
-echo.
-echo Nao consegui instalar o Python sozinho.
-echo Baixe em https://www.python.org/downloads/ e instale com as opcoes padrao.
-echo Depois abra o iniciar.bat de novo.
-start "" https://www.python.org/downloads/
-pause
-exit /b 1
-
-:erro
+if errorlevel 1 goto :erro
 "%VENV%\Scripts\python.exe" -m pip install --quiet -r requirements.txt
-if errorlevel 1 goto :python_manual
-echo.
-echo Nao consegui instalar o Python sozinho.
-echo Baixe em https://www.python.org/downloads/ e instale com as opcoes padrao.
-echo Depois abra o iniciar.bat de novo.
-start "" https://www.python.org/downloads/
-pause
-exit /b 1
-
-:erro
+if errorlevel 1 goto :erro
 
 :abrir
 echo.
@@ -40,7 +22,8 @@ echo Deixe esta janela aberta enquanto usa. Para encerrar, feche esta janela.
 echo.
 rem configuracoes de servidor e de visual ficam em .streamlit\config.toml
 "%VENV%\Scripts\python.exe" -m streamlit run app.py
-pause
+rem saida 0 = fechou ou reiniciou para atualizar; outro codigo = erro, deixa a mensagem na tela
+if errorlevel 1 pause
 exit /b 0
 
 :sem_python

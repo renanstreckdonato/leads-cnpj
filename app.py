@@ -140,25 +140,85 @@ def andamento():
         st.rerun()  # atualiza a tela inteira com a base nova
 
 
+@st.cache_data(ttl=3600, show_spinner="Consultando a Receita...")
+def remoto(caminho):
+    return leads.meses() if caminho is None else leads.listar(caminho)
+
+
+def gb(b):
+    return f"{b / 1e9:.2f} GB" if b >= 1e8 else f"{b / 1e6:.1f} MB" if b >= 1e6 else f"{b / 1e3:.0f} KB"
+
+
+def baixado(n, tam):
+    return (pasta / "zips" / n).exists() and (pasta / "zips" / n).stat().st_size == tam
+
+
+def baixar_todos(t, pasta, mes, escolha, arqs):
+    # os pequenos primeiro: nomes de cidades e atividades chegam em segundos, nao depois de horas
+    escolha = sorted(escolha, key=arqs.get)
+    for k, n in enumerate(escolha, 1):
+        leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k: t.update(
+            fracao=f / arqs[n], texto=f"Baixando {n} ({k} de {len(escolha)}): {gb(f)} de {gb(arqs[n])}"))
+
+
 t = tarefa()
+
+# ---------- Guia inicial: o que baixar, so na primeira vez ----------
+if not cfg.get("guia"):
+    st.header("Primeiros passos")
+    st.write("O programa usa os dados abertos de CNPJ que a Receita Federal publica todo mês. Cada mês traz "
+             "o cadastro inteiro: empresas ativas, baixadas e inativas. Marque o que quer baixar; os que o "
+             "programa usa já vêm marcados.")
+    try:
+        mes = remoto(None)[0]
+        arqs = {n: tam for n, tam in remoto(mes) if tam}
+    except Exception as e:
+        st.error(f"Não consegui falar com o site da Receita agora. Pule este passo e baixe depois na aba "
+                 f"Base da Receita. ({e})")
+        mes, arqs = None, {}
+    marcados = []
+    for nome, texto, usa in leads.CONJUNTOS:
+        if not usa:
+            continue
+        arquivos = [n for n in arqs if leads.conjunto(n) == nome]
+        tam = sum(arqs[n] for n in arquivos)
+        rotulo = f"**{nome}** · {gb(tam)}" + (f" em {len(arquivos)} arquivos" if len(arquivos) > 1 else "")
+        obrigatorio = nome == "Estabelecimentos"
+        if st.checkbox(rotulo, value=bool(arquivos), disabled=obrigatorio or not arquivos, key=f"guia_{nome}"):
+            marcados += [n for n in arquivos if not baixado(n, arqs[n])]
+        st.caption(texto)
+    with st.expander("Outros arquivos da Receita, que o programa não usa"):
+        for nome, texto, usa in leads.CONJUNTOS:
+            if not usa:
+                st.markdown(f"**{nome}**: {texto}")
+    st.info("O site da Receita é lento: a base completa ocupa alguns GB e pode levar horas. Você pode usar o "
+            "programa enquanto baixa. Se a internet cair, clique em Baixar de novo na aba Base da Receita, "
+            "que continua de onde parou.")
+    c1, c2 = st.columns([1, 3])
+    total = sum(arqs[n] for n in marcados)
+    if c1.button(f"Baixar {gb(total)} e começar" if marcados else "Começar", type="primary", width="stretch"):
+        salvar_cfg(guia=True)
+        if marcados:
+            em_segundo_plano(lambda t: baixar_todos(t, pasta, mes, marcados, arqs))
+        st.rerun()
+    if marcados and c2.button("Pular, escolho depois"):
+        salvar_cfg(guia=True)
+        st.rerun()
+    rodape()
+    st.stop()
+
 prontos = list((pasta / "base").glob("estabele_*.parquet"))
 falta = leads.pendentes(pasta)
 
 # ---------- Faixa de situação: base, pasta e andamento ----------
-s1, s2 = st.columns([4, 1], vertical_alignment="center")
-with s1:
-    if prontos:
-        data = datetime.date.fromtimestamp(max(f.stat().st_mtime for f in prontos))
-        msg = f"Base pronta, preparada em {data:%d/%m/%Y}."
-        if falta and not t["rodando"]:
-            msg += f" {len(falta)} arquivo(s) esperando preparo na aba Base da Receita."
-        st.success(msg)
-    else:
-        st.warning("Ainda sem base. Comece pela aba **Base da Receita**.")
-with s2:
-    with st.popover("Pasta de dados", width="stretch"):
-        st.text_input("Pasta de dados", key="pasta", help="Onde ficam a base da Receita, o histórico e os segmentos.")
-        st.button("Escolher pasta…", on_click=escolher, width="stretch")
+if prontos:
+    data = datetime.date.fromtimestamp(max(f.stat().st_mtime for f in prontos))
+    msg = f"Base pronta, preparada em {data:%d/%m/%Y}."
+    if falta and not t["rodando"]:
+        msg += f" {len(falta)} arquivo(s) esperando preparo na aba Base da Receita."
+    st.success(msg)
+else:
+    st.warning("Ainda sem base. Comece pela aba **Base da Receita**.")
 andamento()
 if t["erro"]:
     st.error(t["erro"])
@@ -166,7 +226,7 @@ avisos = [m for m in t["log"] if "ignorad" in m]
 if avisos and not t["rodando"]:
     st.warning("\n\n".join(avisos))
 
-abas = ["Buscar empresas", "Estatísticas", "Base da Receita", "Histórico", "Ajuda"]
+abas = ["Buscar empresas", "Estatísticas", "Base da Receita", "Histórico", "Configurações", "Ajuda"]
 if not prontos:
     abas.insert(0, abas.pop(2))  # sem base, a primeira coisa a fazer é baixar
 tab = dict(zip(abas, st.tabs(abas)))
@@ -183,31 +243,20 @@ with tab["Base da Receita"]:
     with c1:
         st.subheader("Baixar arquivos da Receita")
 
-        @st.cache_data(ttl=3600, show_spinner="Consultando a Receita...")
-        def remoto(caminho):
-            return leads.meses() if caminho is None else leads.listar(caminho)
-
         try:
             mes = st.selectbox("Mês", remoto(None), help="O mês mais recente já traz todas as empresas ativas.")
             arqs = {n: tam for n, tam in remoto(mes) if tam}
         except Exception as e:
             st.error(f"Não consegui falar com o site da Receita agora. Tente de novo mais tarde. ({e})")
             mes, arqs = None, {}
-        tem = lambda n: (pasta / "zips" / n).exists() and (pasta / "zips" / n).stat().st_size == arqs[n]
-        gb = lambda b: f"{b / 1e9:.2f} GB" if b >= 1e8 else f"{b / 1e6:.1f} MB"
+        tem = lambda n: baixado(n, arqs[n])
         escolha = st.multiselect("Arquivos", list(arqs), [n for n in arqs if leads._tipo(n) and not tem(n)],
                                  format_func=lambda n: f"{n} · {gb(arqs[n])}" + (" · já baixado" if tem(n) else ""),
                                  placeholder="Escolha os arquivos", help="Os arquivos necessários já vêm marcados.")
 
-        # os pequenos primeiro: nomes de cidades e atividades chegam em segundos, nao depois de horas
-        def baixar_todos(t, pasta=pasta, mes=mes, escolha=sorted(escolha, key=arqs.get), arqs=arqs):
-            for k, n in enumerate(escolha, 1):
-                leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k: t.update(
-                    fracao=f / arqs[n], texto=f"Baixando {n} ({k} de {len(escolha)}): {gb(f)} de {gb(arqs[n])}"))
-
         if st.button(f"Baixar {gb(sum(arqs[n] for n in escolha))}" if escolha else "Baixar",
                      disabled=not escolha or t["rodando"], type="primary"):
-            em_segundo_plano(baixar_todos)
+            em_segundo_plano(lambda t, escolha=escolha, mes=mes, arqs=arqs: baixar_todos(t, pasta, mes, escolha, arqs))
             st.rerun()
     with c2:
         st.subheader("Preparar a base")
@@ -227,18 +276,6 @@ with tab["Base da Receita"]:
             st.caption("Nada esperando preparo.")
     st.caption("O site da Receita é lento: a base completa pode levar horas e ocupa alguns GB. "
                "Se a internet cair ou você fechar o programa, clique em Baixar de novo que continua de onde parou.")
-    with st.expander("Apagar a base e baixar de novo"):
-        st.write("Apaga os arquivos baixados e a base preparada, para baixar tudo do zero. Útil se algo deu errado "
-                 "ou para liberar espaço. O histórico de exportações e os segmentos salvos continuam.")
-        certeza = st.checkbox("Entendo que vou precisar baixar e preparar tudo de novo")
-        if st.button("Apagar a base", disabled=not certeza or t["rodando"]):
-            try:
-                leads.apagar_base(pasta)
-                st.cache_data.clear()
-                st.session_state.pop("df", None)
-                st.rerun()
-            except OSError as e:
-                st.error(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
 
 
 # ---------- Aba: Histórico ----------
@@ -254,6 +291,77 @@ with tab["Histórico"]:
         st.info("Nenhuma exportação ainda. Os leads que você baixar aparecem aqui.")
 
 
+# ---------- Aba: Configurações ----------
+@st.cache_data(ttl=3600, show_spinner="Procurando atualização...")
+def versao_remota():
+    return leads.versao_remota()
+
+
+with tab["Configurações"]:
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        st.subheader("Pasta de dados")
+        st.text_input("Pasta de dados", key="pasta", label_visibility="collapsed",
+                      help="Onde ficam a base da Receita, o histórico e os segmentos.")
+        st.button("Escolher pasta…", on_click=escolher)
+    with c2:
+        st.subheader("Atualizar o programa")
+        git = (AQUI / ".git").exists()
+        nova = None if git else versao_remota()
+        if git:
+            st.caption(f"Versão {leads.VERSAO}. Instalado com git: atualize com git pull.")
+        elif nova:
+            st.write(f"Você tem a versão {leads.VERSAO}. A versão {nova} já está disponível.")
+            if st.button(f"Atualizar para {nova} e reiniciar", type="primary", disabled=t["rodando"]):
+                try:
+                    with st.spinner("Baixando e instalando. Leva menos de um minuto..."):
+                        leads.atualizar(AQUI)
+                    leads.reiniciar(AQUI / "app.py", st.get_option("server.port"))
+                    st.success("Atualizado. O programa vai reiniciar e esta página volta sozinha em alguns segundos.")
+                except Exception as e:
+                    st.error(f"Não consegui atualizar: {e}")
+            if t["rodando"]:
+                st.caption("Espere o download ou o preparo terminar para atualizar.")
+        else:
+            st.success(f"Você está na versão mais recente ({leads.VERSAO}).")
+            if st.button("Procurar de novo"):
+                versao_remota.clear()
+                st.rerun()
+
+    st.subheader("Limpar")
+    c1, c2 = st.columns(2, gap="large")
+    with c1:
+        st.markdown("**Apagar a base e baixar de novo**")
+        st.write("Apaga os arquivos baixados e a base preparada. Útil se algo deu errado ou para liberar espaço. "
+                 "O histórico de exportações e os segmentos salvos continuam.")
+        certeza = st.checkbox("Entendo que vou precisar baixar e preparar tudo de novo", key="certeza_base")
+        if st.button("Apagar a base", disabled=not certeza or t["rodando"]):
+            try:
+                leads.apagar_base(pasta)
+                st.cache_data.clear()
+                st.session_state.pop("df", None)
+                st.rerun()
+            except OSError as e:
+                st.error(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
+    with c2:
+        st.markdown("**Zerar o programa**")
+        st.write("Deixa o programa como recém-instalado: apaga a base, os downloads, o histórico, os segmentos "
+                 "e as configurações. Na próxima tela, você aceita os termos e vê o guia inicial de novo.")
+        certeza = st.checkbox("Entendo que vou perder o histórico e os segmentos salvos", key="certeza_zerar")
+        if st.button("Zerar o programa", disabled=not certeza or t["rodando"]):
+            try:
+                leads.zerar(pasta)
+                CFG.unlink(missing_ok=True)
+                st.cache_data.clear()
+                st.session_state.clear()
+                st.rerun()
+            except OSError as e:
+                st.error(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
+    if st.button("Ver o guia inicial de novo"):
+        salvar_cfg(guia=False)
+        st.rerun()
+
+
 # ---------- Aba: Ajuda ----------
 with tab["Ajuda"]:
     st.markdown(f"""
@@ -264,6 +372,8 @@ with tab["Ajuda"]:
 3. Confira a lista e clique em **Baixar lista de contatos**. O arquivo abre no Excel e entra em qualquer CRM.
 
 Cada lead baixado vai para o **Histórico** e não aparece de novo nas próximas buscas.
+
+Em **Configurações** você troca a pasta de dados, atualiza o programa, apaga a base para baixar de novo, zera tudo ou revê o guia inicial.
 A aba **Estatísticas** mostra um retrato das empresas da base: abertas, baixadas, porte e MEI.
 
 **Importar na [Prosa](https://prosa.cloud)**
