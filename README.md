@@ -17,7 +17,7 @@ Gratuito, de código aberto e roda no seu próprio computador (Windows). Nenhum 
 
 - **Baixa a base oficial** de CNPJ direto do repositório público da Receita, com retomada se a conexão cair.
 - **Filtra** por estado, cidade, atividade (CNAE), porte, MEI e data de abertura. Dá para buscar só empresas abertas nos últimos dias.
-- **Entrega só o que serve para contato**: empresas ativas, com celular no padrão `55 + DDD + 9 dígitos`, uma linha por número.
+- **Entrega só o que serve para contato**: empresas ativas, com celular no padrão `55 + DDD + 9 dígitos`, uma linha por número. CNPJs inativos (baixados, inaptos, suspensos ou nulos) não entram nas listas; aparecem só nas estatísticas.
 - **Descarta telefone de contador**: celular que aparece em várias empresas fica de fora.
 - **Não repete lead**: guarda o que você já exportou e esconde nas próximas buscas.
 - **Trabalha em lotes**: peça 200 por vez e busque de novo para receber os próximos.

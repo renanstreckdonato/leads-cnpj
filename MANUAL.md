@@ -2,6 +2,8 @@
 
 O Leads CNPJ monta listas de empresas ativas, com celular, a partir dos dados abertos da Receita Federal, e entrega um CSV pronto para abrir no Excel ou importar no seu CRM.
 
+Só entram empresas com situação **Ativa** na Receita. CNPJs inativos (baixados, inaptos, suspensos ou nulos) não aparecem na busca nem nas listas; eles só são contados na aba Estatísticas.
+
 ## Instalar (uma vez só)
 
 1. Baixe o projeto em **Code › Download ZIP** na página do GitHub e descompacte em um lugar fácil de achar, como Documentos.

@@ -163,12 +163,18 @@ def baixar_todos(t, pasta, mes, escolha, arqs):
 
 t = tarefa()
 
+O_QUE_FAZ = (
+    "**O que o programa faz:** monta listas de empresas para prospecção a partir do cadastro público de CNPJ. "
+    "Você filtra por estado, cidade, atividade, porte, MEI e data de abertura, e baixa um arquivo com nome, "
+    "celular e e-mail, pronto para o Excel ou para o seu CRM.\n\n"
+    "Só entram empresas com situação **Ativa** na Receita. CNPJs inativos (baixados, inaptos, suspensos ou nulos) não aparecem na busca nem nas listas; eles só são contados na aba Estatísticas.")
+
 # ---------- Guia inicial: o que baixar, so na primeira vez ----------
 if not cfg.get("guia"):
     st.header("Primeiros passos")
-    st.write("O programa usa os dados abertos de CNPJ que a Receita Federal publica todo mês. Cada mês traz "
-             "o cadastro inteiro: empresas ativas, baixadas e inativas. Marque o que quer baixar; os que o "
-             "programa usa já vêm marcados.")
+    st.markdown(O_QUE_FAZ)
+    st.write("Para isso, o programa usa os dados abertos de CNPJ que a Receita Federal publica todo mês. "
+             "Marque abaixo o que quer baixar; os que o programa usa já vêm marcados.")
     try:
         mes = remoto(None)[0]
         arqs = {n: tam for n, tam in remoto(mes) if tam}
@@ -364,6 +370,7 @@ with tab["Configurações"]:
 
 # ---------- Aba: Ajuda ----------
 with tab["Ajuda"]:
+    st.markdown(O_QUE_FAZ)
     st.markdown(f"""
 **Primeira vez**
 
@@ -552,6 +559,7 @@ with tab["Buscar empresas"]:
             else:
                 frase = '<span class="vazio">Escolha o estado e a atividade ao lado.</span>'
             st.markdown(f'<div class="busca">{frase}</div>', unsafe_allow_html=True)
+            st.caption("Só empresas ativas. CNPJs baixados, inaptos, suspensos ou nulos ficam de fora.")
 
             if buscar:
                 if not (ufs or cnae_sel):
