@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.2.0"
+VERSAO = "1.3.0"
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
 # Layout dos arquivos da Receita (sem cabecalho, separador ';', latin-1).
@@ -92,8 +92,12 @@ def preparar(pasta, aviso=print):
     for z in pendentes(pasta):
         t = _tipo(z.name)
         aviso(f"Convertendo {z.name}...")
-        with zipfile.ZipFile(z) as zf:
-            csv = Path(zf.extract(zf.namelist()[0], tmp))
+        try:
+            with zipfile.ZipFile(z) as zf:
+                csv = Path(zf.extract(zf.namelist()[0], tmp))
+        except zipfile.BadZipFile:
+            z.unlink(missing_ok=True)  # sai da pasta para aparecer de novo na lista de download
+            raise ValueError(f"{z.name} veio corrompido e foi apagado. Baixe esse arquivo de novo.")
         cols = ", ".join(f"'{c}': 'VARCHAR'" for c in LAYOUT[t])
         destino = base / f"{t}_{z.stem}.parquet"
         parcial = destino.with_suffix(".parcial")
@@ -110,6 +114,13 @@ def preparar(pasta, aviso=print):
             if lidas == 0 or ok < 0.9 * lidas:
                 raise ValueError(f"{z.name}: o layout não bate com o esperado ({len(LAYOUT[t])} colunas). "
                                  "A Receita pode ter mudado o arquivo.")
+            linhas, ultimo = 0, b"\n"
+            with open(csv, "rb") as f:
+                for bloco in iter(lambda: f.read(1 << 24), b""):
+                    linhas, ultimo = linhas + bloco.count(b"\n"), bloco[-1:]
+            linhas += ultimo != b"\n"  # ultima linha sem quebra no fim
+            if linhas > lidas:
+                aviso(f"{z.name}: {linhas - lidas:,} linha(s) com defeito foram ignoradas.".replace(",", "."))
             con.execute(f"COPY ({SELECT[t]}) TO '{_q(parcial)}' (FORMAT parquet)")
             parcial.replace(destino)
         finally:
@@ -172,7 +183,8 @@ def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, por
     if portes:
         onde.append("emp.porte IN (SELECT unnest(?))"); p.append(list(portes))
     if mei is not None:
-        onde.append(f"s.cnpj_basico IS {'NOT ' if mei else ''}NULL")
+        onde.append(f"{'' if mei else 'NOT '}EXISTS (SELECT 1 FROM read_parquet('{b}/simples_*.parquet') s "
+                    "WHERE s.cnpj_basico = e.cnpj_basico)")
     if abertura_desde:
         onde.append("e.abertura >= ?"); p.append(abertura_desde)
     if so_matriz:
@@ -190,7 +202,6 @@ def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, por
         FROM read_parquet('{b}/estabele_*.parquet') e
         LEFT JOIN read_parquet('{b}/_repetidos.parquet') r ON r.celular = e.celular
         {f"LEFT JOIN read_parquet('{b}/empresa_*.parquet') emp ON emp.cnpj_basico = e.cnpj_basico" if tem_emp else ""}
-        {f"LEFT JOIN (SELECT DISTINCT cnpj_basico FROM read_parquet('{b}/simples_*.parquet')) s ON s.cnpj_basico = e.cnpj_basico" if tem_mei else ""}
         {f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON m.codigo = e.municipio" if _tem(pasta, "municipio") else ""}
         WHERE {' AND '.join(onde)}
         QUALIFY row_number() OVER (PARTITION BY e.celular ORDER BY e.matriz DESC, e.abertura DESC) = 1
@@ -199,13 +210,24 @@ def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, por
         return con.execute(sql, p).df()
 
 
+def _csv(df):
+    # nome vem do cadastro publico: texto que comeca com = + - @ viraria formula no Excel
+    df = df.apply(lambda col: col.map(lambda v: "'" + v if isinstance(v, str) and v[:1] in tuple("=+-@\t\r") else v))
+    return df.to_csv(sep=";", index=False).encode("utf-8-sig")
+
+
 def csv_prosa(df):
     """CSV de contatos (nome;numero;email;...;Empresa), o mesmo layout da Importação Inteligente da Prosa."""
     out = df[["nome", "numero", "email"]].copy()
     for c in ("cpf", "dataNascimento", "primeiroNome", "ultimoNome"):
         out[c] = ""
     out["Empresa"] = df["empresa"]
-    return out.to_csv(sep=";", index=False).encode("utf-8-sig")
+    return _csv(out)
+
+
+def csv_conferencia(df):
+    """CSV com todas as colunas da busca (CNPJ, cidade, CNAE), so para conferir."""
+    return _csv(df)
 
 
 # ---- Historico de exportacoes e segmentos salvos (uso individual, dentro da pasta de dados) ----

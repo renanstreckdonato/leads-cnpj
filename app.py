@@ -1,6 +1,7 @@
 """Tela do Leads CNPJ. Abrir com iniciar.bat."""
 import datetime
 import json
+import threading
 from pathlib import Path
 
 import streamlit as st
@@ -19,10 +20,6 @@ pasta = Path(st.sidebar.text_input("Pasta de dados", cfg.get("dados", str(Path.h
 if str(pasta) != cfg.get("dados"):
     CFG.write_text(json.dumps({"dados": str(pasta)}, ensure_ascii=False, indent=1), "utf-8")
 (pasta / "zips").mkdir(parents=True, exist_ok=True)
-# versoes ate a 1.1 guardavam historico e segmentos em "equipe/": traz para o lugar novo, uma vez
-for sub in ("historico", "segmentos"):
-    if (pasta / "equipe" / sub).is_dir() and not (pasta / sub).exists():
-        (pasta / "equipe" / sub).rename(pasta / sub)
 
 with st.expander("Como usar (leia na primeira vez)"):
     st.markdown("""
@@ -35,6 +32,43 @@ Cada lead baixado fica guardado no histórico e não aparece de novo nas próxim
 """)
 
 # ---------- Passo 1: base ----------
+# Download e preparo rodam em segundo plano: no Streamlit, qualquer clique recarrega a pagina e
+# interromperia um trabalho de horas feito dentro dela.
+@st.cache_resource
+def tarefa():
+    return {"rodando": False, "fim": False, "texto": "", "fracao": None, "erro": None, "log": []}
+
+
+def em_segundo_plano(trabalho):
+    t = tarefa()
+    if t["rodando"]:
+        return
+    t.update(rodando=True, fim=False, texto="Começando...", fracao=None, erro=None, log=[])
+
+    def alvo():
+        try:
+            trabalho(t)
+        except Exception as e:  # mostra o motivo na tela em vez de sumir com a thread
+            t["erro"] = str(e)
+        finally:
+            t.update(rodando=False, fim=True)
+
+    threading.Thread(target=alvo, daemon=True).start()
+
+
+@st.fragment(run_every="2s")
+def andamento():
+    t = tarefa()
+    if t["rodando"]:
+        st.progress(t["fracao"] or 0.0, text=t["texto"]) if t["fracao"] is not None else st.info(t["texto"])
+        st.caption("Pode continuar usando a tela; o trabalho segue em segundo plano. "
+                   "Não feche a janela preta do programa.")
+    elif t["fim"]:
+        t["fim"] = False
+        st.rerun()  # atualiza a tela inteira com a base nova
+
+
+t = tarefa()
 st.header("1. Base da Receita")
 prontos = list((pasta / "base").glob("estabele_*.parquet"))
 falta = leads.pendentes(pasta)
@@ -43,6 +77,12 @@ if prontos:
     st.success(f"Base pronta ({len(prontos)} arquivo(s) de empresas, preparada em {data:%d/%m/%Y}).")
 else:
     st.warning("Este computador ainda não tem a base. Baixe os arquivos abaixo e depois clique em Preparar base.")
+andamento()
+if t["erro"]:
+    st.error(t["erro"])
+avisos = [m for m in t["log"] if "ignorad" in m]
+if avisos and not t["rodando"]:
+    st.warning("\n\n".join(avisos))
 
 with st.expander("Baixar arquivos da Receita", expanded=not prontos and not falta):
     @st.cache_data(ttl=3600, show_spinner="Consultando a Receita...")
@@ -61,30 +101,27 @@ with st.expander("Baixar arquivos da Receita", expanded=not prontos and not falt
                              format_func=lambda n: f"{n} · {gb(arqs[n])}" + (" · já baixado" if tem(n) else ""),
                              placeholder="Escolha os arquivos", help="Os arquivos necessários já vêm marcados.")
     st.caption(f"Selecionado: {gb(sum(arqs[n] for n in escolha))}. O site da Receita é lento: a base completa "
-               "pode levar horas. Pode deixar aberto; se cair ou fechar, clique de novo que continua de onde parou.")
-    if st.button("Baixar selecionados", disabled=not escolha):
-        for n in escolha:
-            barra = st.progress(0.0, text=n)
-            try:
-                leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, barra=barra: barra.progress(
-                    f / arqs[n], text=f"{n} · {gb(f)} de {gb(arqs[n])}"))
-            except Exception as e:
-                st.error(f"{n}: {e}")
-                st.stop()
+               "pode levar horas. Se a internet cair ou você fechar o programa, clique de novo que continua "
+               "de onde parou.")
+
+    def baixar_todos(t, pasta=pasta, mes=mes, escolha=list(escolha), arqs=arqs):
+        for k, n in enumerate(escolha, 1):
+            leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k: t.update(
+                fracao=f / arqs[n], texto=f"Baixando {n} ({k} de {len(escolha)}) · {gb(f)} de {gb(arqs[n])}"))
+
+    if st.button("Baixar selecionados", disabled=not escolha or t["rodando"]):
+        em_segundo_plano(baixar_todos)
         st.rerun()
 
 if falta:
     st.info(f"Há {len(falta)} arquivo(s) baixado(s) esperando preparo.")
-    if st.button("Preparar base", type="primary"):
-        with st.status("Preparando a base (pode levar vários minutos)...", expanded=True) as s:
-            try:
-                leads.preparar(pasta, aviso=st.write)
-                s.update(label="Base pronta.", state="complete")
-                st.cache_data.clear()
-            except Exception as e:  # mostra o motivo na tela em vez de derrubar o app
-                s.update(label="Não consegui preparar a base.", state="error")
-                st.error(str(e))
-                st.stop()
+    if st.button("Preparar base", type="primary", disabled=t["rodando"]):
+        def preparar(t, pasta=pasta):
+            def aviso(m):
+                t["log"].append(m)
+                t["texto"] = m
+            leads.preparar(pasta, aviso=aviso)
+        em_segundo_plano(preparar)
         st.rerun()
 if not prontos:
     st.stop()
@@ -156,7 +193,9 @@ ocultar = b1.checkbox("Ocultar leads que já exportei", True)
 lote = b2.number_input("Tamanho do lote (0 = todos)", 0, 1_000_000, 0, step=100,
                        help="Traz no máximo essa quantidade por busca. Depois de baixar um lote, "
                             "clique em Buscar de novo para receber o próximo.")
-if st.button("Buscar", type="primary"):
+filtros_atuais = {k: st.session_state[k] for k in PADRAO}
+if st.button("Buscar", type="primary", disabled=t["rodando"],
+             help="Espere o download ou o preparo terminar." if t["rodando"] else None):
     if not (ufs or cnae_sel):
         st.warning("Escolha ao menos um estado ou uma atividade; sem filtro a lista teria milhões de linhas.")
         st.stop()
@@ -168,7 +207,9 @@ if st.button("Buscar", type="primary"):
                 datetime.date.today() - datetime.timedelta(days=int(dias)) if novas else None,
                 so_matriz, so_email, max_rep, limite=lote or None, ocultar_exportados=ocultar)
             st.session_state.busca = {"segmento": st.session_state.seg if st.session_state.seg in segs else "",
-                                      "filtros": {k: st.session_state[k] for k in PADRAO}}
+                                      "filtros": filtros_atuais}
+            # gerados uma vez aqui: os botoes de download recebem o arquivo pronto a cada clique na tela
+            st.session_state.csv = (leads.csv_prosa(st.session_state.df), leads.csv_conferencia(st.session_state.df))
             st.session_state.pop("baixou", None)
     except Exception as e:
         st.error(f"Não consegui buscar: {e}")
@@ -176,6 +217,8 @@ if st.button("Buscar", type="primary"):
 
 if "df" in st.session_state:
     df = st.session_state.df
+    if st.session_state.busca["filtros"] != filtros_atuais:
+        st.info("Você mudou os filtros. Clique em **Buscar** para atualizar a lista.")
     st.subheader(f"{len(df):,} leads com celular".replace(",", "."))
     POR_PAGINA = 50
     paginas = max(1, -(-len(df) // POR_PAGINA))
@@ -187,16 +230,17 @@ if "df" in st.session_state:
 
 
     def registrar():
-        leads.registrar(pasta, st.session_state.busca["segmento"], st.session_state.busca["filtros"], df)
-        st.session_state.baixou = True
+        if not st.session_state.get("baixou"):  # baixar de novo a mesma lista nao duplica o historico
+            leads.registrar(pasta, st.session_state.busca["segmento"], st.session_state.busca["filtros"], df)
+            st.session_state.baixou = True
 
 
     d1, d2 = st.columns(2)
-    d1.download_button("Baixar lista de contatos (CSV)", leads.csv_prosa(df), "leads_cnpj_contatos.csv", "text/csv",
-                       type="primary", disabled=df.empty or st.session_state.get("baixou", False), on_click=registrar,
+    d1.download_button("Baixar lista de contatos (CSV)", st.session_state.csv[0], "leads_cnpj_contatos.csv",
+                       "text/csv", type="primary", disabled=df.empty, on_click=registrar,
                        help="Guarda estes leads no histórico; eles não aparecem de novo nas próximas buscas.")
     d2.download_button("Baixar planilha de conferência (com CNPJ, cidade e CNAE)",
-                       df.to_csv(sep=";", index=False).encode("utf-8-sig"), "leads_cnpj_conferencia.csv", "text/csv",
+                       st.session_state.csv[1], "leads_cnpj_conferencia.csv", "text/csv",
                        disabled=df.empty, help="Só para conferir; não registra nada.")
     if st.session_state.get("baixou"):
         st.success(f"Arquivo baixado e {len(df)} leads guardados no histórico.")

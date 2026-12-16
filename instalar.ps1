@@ -13,9 +13,10 @@ Invoke-WebRequest 'https://github.com/renanstreckdonato/leads-cnpj/archive/refs/
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 Expand-Archive $zip $tmp
 
-# Os dados (base da Receita, historico) ficam em outra pasta, entao trocar a pasta do programa e seguro.
-if (Test-Path $destino) { Remove-Item $destino -Recurse -Force }
-Move-Item (Join-Path $tmp 'leads-cnpj-main') $destino
+# Copia por cima em vez de apagar e mover: com o programa aberto, apagar a pasta falha no meio
+# e deixaria o atalho sem programa. Os dados (base, historico) ficam em outra pasta.
+New-Item -ItemType Directory -Force $destino | Out-Null
+Copy-Item (Join-Path $tmp 'leads-cnpj-main\*') $destino -Recurse -Force
 Remove-Item $zip, $tmp -Recurse -Force
 
 $atalho = (New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Leads CNPJ.lnk'))

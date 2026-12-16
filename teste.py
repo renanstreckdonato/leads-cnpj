@@ -1,5 +1,6 @@
 """Auto-teste com arquivos sinteticos no layout da Receita:  python teste.py"""
 import datetime
+import time
 import tempfile
 import zipfile
 from pathlib import Path
@@ -20,7 +21,7 @@ ESTAB = [
     est("44444444", "0001", "SO FIXO", "02", "20200101", "8630503", "RS", "8869", "55", "34304444", ""),    # sem celular: fora
     est("55555555", "0001", "LOJA SC", "02", "20200101", "4751201", "SC", "8105", "48", "999995555", "", sec="8630503,6201501"),
 ] + [est(f"6000000{i}", "0001", f"CLIENTE CONTADOR {i}", "02", "20200101", "8630503", "RS", "8869", "55", "999990000", "")
-     for i in range(5)]  # mesmo celular em 5 CNPJs: contador
+     for i in range(5)] + ['"99999999";"0001";"LINHA QUEBRADA']  # mesmo celular em 5 CNPJs: contador; linha com defeito
 EMP = ['"11111111";"CLINICA SAO JOAO LTDA";"2062";"49";"1000,00";"01";""',
        '"22222222";"FULANO DE TAL 12345678901";"2135";"50";"0,00";"01";""']
 SIMPLES = ['"22222222";"S";"20150101";"00000000";"S";"20150101";"00000000"',
@@ -36,8 +37,10 @@ with tempfile.TemporaryDirectory() as d:
             z.writestr(f"K3241.{nome.upper()}", "\n".join(linhas).encode("latin-1"))
 
     assert len(leads.pendentes(p)) == 5          # Socios e ignorado
-    leads.preparar(p, aviso=lambda m: None)
+    avisos = []
+    leads.preparar(p, aviso=avisos.append)
     assert leads.pendentes(p) == []
+    assert any("1 linha(s) com defeito" in m for m in avisos), avisos             # linha quebrada e contada
     locais, cnaes = leads.opcoes(p)
     assert ("RS", "8869", "SAO BORJA") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
 
@@ -70,6 +73,12 @@ with tempfile.TemporaryDirectory() as d:
     leads.salvar_segmento(p, "Clínicas / São Borja", {"f_ufs": ["RS"], "f_rep": 3})
     assert leads.segmentos(p) == {"Clínicas / São Borja": {"f_ufs": ["RS"], "f_rep": 3}}
 
+    import pandas as pd
+    perigo = pd.DataFrame({"nome": ["=HYPERLINK(1)", "+SAUDE", "Normal"], "numero": ["5555", "5556", "5557"],
+                           "email": ["", "", ""], "empresa": ["@CASA", "", "-X"]})
+    assert leads.csv_prosa(perigo).decode("utf-8-sig").splitlines()[1:] == [
+        "'=HYPERLINK(1);5555;;;;;;'@CASA", "'+SAUDE;5556;;;;;;", "Normal;5557;;;;;;'-X"]       # nada vira formula
+
     txt = leads.csv_prosa(rs).decode("utf-8-sig").splitlines()
     assert txt[0] == "nome;numero;email;cpf;dataNascimento;primeiroNome;ultimoNome;Empresa"
     assert "CLÍNICA SÃO JOÃO;5555999991111;a@x.com;;;;;CLINICA SAO JOAO LTDA" in txt
@@ -83,6 +92,15 @@ with tempfile.TemporaryDirectory() as d:
     except ValueError as e:
         assert "layout" in str(e)
     assert not list((p / "base").glob("estabele_Estabelecimentos9*"))
+    (p / "zips" / "Estabelecimentos9.zip").unlink()
+
+    # zip corrompido: apaga para poder baixar de novo
+    (p / "zips" / "Estabelecimentos8.zip").write_bytes(b"PK\x03\x04 isso nao e um zip")
+    try:
+        leads.preparar(p, aviso=lambda m: None); raise SystemExit("deveria ter falhado com zip corrompido")
+    except ValueError as e:
+        assert "corrompido" in str(e)
+    assert not (p / "zips" / "Estabelecimentos8.zip").exists()
 
 # ---- download: servidor WebDAV falso com Range, e retomada apos queda ----
 import http.server, io, os, threading
@@ -138,4 +156,36 @@ with tempfile.TemporaryDirectory() as d:
     assert not list((p / "zips").glob("*.parcial")) + list((p / "zips").glob("*.feitos"))
     assert not (p / "base" / "cnae_Cnaes.parquet").exists()          # conversao antiga invalidada
 srv.shutdown()
+
+# ---- tela: abre, prepara em segundo plano, busca, pagina e baixa ----
+import os
+from streamlit.testing.v1 import AppTest
+
+leads.meses, leads.listar = (lambda: ["2026-12"]), (lambda caminho="": [])  # sem rede no teste de tela
+with tempfile.TemporaryDirectory() as d:
+    os.environ["HOME"] = os.environ["USERPROFILE"] = d                    # Path.home() no Linux e no Windows
+    p = Path(d) / "leads-cnpj-dados"
+    (p / "zips").mkdir(parents=True)
+    with zipfile.ZipFile(p / "zips" / "Estabelecimentos0.zip", "w") as z:
+        z.writestr("x", "\n".join(est(f"7{i:07d}", "0001", f"EMPRESA {i:03d}", "02", "20200101", "8630503", "RS", "8869",
+                                     "55", f"9900{i:05d}", "") for i in range(120)).encode("latin-1"))
+    tela = str(Path(__file__).with_name("app.py"))
+    at = AppTest.from_file(tela, default_timeout=60).run()
+    assert not at.exception, at.exception
+    [b for b in at.button if b.label == "Preparar base"][0].click().run()
+    for _ in range(120):                                                    # preparo roda em segundo plano
+        if any("Base pronta" in s.value for s in at.success):
+            break
+        time.sleep(0.5)
+        at.run()
+    assert not at.exception, at.exception
+    assert any("Base pronta" in s.value for s in at.success), [e.value for e in at.error]
+    [m for m in at.multiselect if m.label == "Estado (UF)"][0].select("RS").run()
+    [b for b in at.button if b.label == "Buscar"][0].click().run()
+    assert not at.exception, at.exception
+    assert at.subheader[0].value.startswith("120 leads") and len(at.dataframe[0].value) == 50
+    [n for n in at.number_input if n.label.startswith("Página")][0].set_value(3).run()
+    assert len(at.dataframe[0].value) == 20
+    [m for m in at.multiselect if m.label == "Estado (UF)"][0].unselect("RS").run()
+    assert any("mudou os filtros" in i.value for i in at.info)
 print("ok")
