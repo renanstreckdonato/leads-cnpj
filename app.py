@@ -2,6 +2,7 @@
 import datetime
 import html
 import json
+import shutil
 import threading
 from pathlib import Path
 
@@ -200,8 +201,18 @@ if not cfg.get("guia"):
     st.info("O site da Receita é lento: a base completa ocupa alguns GB e pode levar horas. Você pode usar o "
             "programa enquanto baixa. Se a internet cair, clique em Baixar de novo na aba Base da Receita, "
             "que continua de onde parou.")
-    c1, c2 = st.columns([1, 3])
     total = sum(arqs[n] for n in marcados)
+    st.subheader("Onde guardar os dados")
+    st.write("Escolha uma pasta num disco com espaço. Ali ficam os arquivos da Receita, a base preparada, o "
+             "histórico e os segmentos. Dá para trocar depois em Configurações.")
+    c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+    c1.text_input("Pasta de dados", key="pasta")
+    c2.button("Escolher pasta…", on_click=escolher, width="stretch")
+    livre = shutil.disk_usage(pasta).free
+    # shortcut: o dobro do download cobre zip + parquet pelo que se viu nos testes; nao medido com a base completa
+    (st.warning if livre < 2 * total else st.caption)(
+        f"Espaço livre nesse disco: {gb(livre)}. Recomendado para o que está marcado: {gb(2 * total)}.")
+    c1, c2 = st.columns([1, 3])
     if c1.button(f"Baixar {gb(total)} e começar" if marcados else "Começar", type="primary", width="stretch"):
         salvar_cfg(guia=True)
         if marcados:

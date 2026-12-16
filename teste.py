@@ -217,6 +217,7 @@ with tempfile.TemporaryDirectory() as d:
     [b for b in at.button if b.label == "Aceitar e continuar"][0].click().run()
     assert json.loads((Path(d) / ".leads-cnpj.json").read_text("utf-8"))["termos"] == leads.TERMOS_VERSAO
     assert at.header[0].value == "Primeiros passos" and at.checkbox(key="guia_Estabelecimentos").disabled
+    assert at.text_input(key="pasta").value == str(p)                      # pasta perguntada no guia
     [b for b in at.button if b.label == "Começar"][0].click().run()                   # guia so na primeira vez
     assert json.loads((Path(d) / ".leads-cnpj.json").read_text("utf-8"))["guia"] is True
     at.run()

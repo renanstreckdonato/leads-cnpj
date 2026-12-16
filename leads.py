@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.6.1"
+VERSAO = "1.6.2"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 

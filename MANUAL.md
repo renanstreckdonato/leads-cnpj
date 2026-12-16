@@ -30,6 +30,8 @@ Em seguida vem o **guia inicial**, só na primeira vez. Ele explica o que tem em
 | Cnaes | Nomes das atividades | Para ver atividades pelo nome |
 | Socios, Naturezas, Qualificacoes, Motivos, Paises | Sócios e tabelas de códigos | Não: o programa não usa |
 
+No fim do guia, escolha a **pasta de dados**, de preferência num disco com espaço. O guia mostra o espaço livre e quanto é recomendado para o que você marcou.
+
 A tela tem seis abas: **Buscar empresas**, **Estatísticas**, **Base da Receita**, **Histórico**, **Configurações** e **Ajuda**.
 
 ## Configurações
