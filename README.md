@@ -1,3 +1,5 @@
+![Leads CNPJ: empresas ativas com celular, direto dos dados abertos da Receita Federal](docs/capa.png)
+
 # Leads CNPJ
 
 **Monte listas de empresas para prospecção a partir dos dados abertos da Receita Federal.** Você escolhe o estado, a cidade e a atividade, e o programa entrega um CSV com nome, celular e e-mail das empresas ativas, pronto para abrir no Excel ou importar no seu CRM.
@@ -34,7 +36,7 @@ Abra o **PowerShell** (menu Iniciar › digite `powershell`), cole a linha abaix
 irm https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/instalar.ps1 | iex
 ```
 
-Ele baixa o programa, cria o atalho **Leads CNPJ** na Área de Trabalho e abre. Rodar de novo atualiza para a versão mais recente.
+Abre uma janela que baixa o programa, instala o Python e os componentes se faltarem, e cria o atalho **Leads CNPJ** na Área de Trabalho e no menu Iniciar. Rodar de novo atualiza para a versão mais recente.
 
 ### Opção 2 — manual
 
@@ -45,10 +47,10 @@ Na primeira vez o programa leva alguns minutos para se preparar. Depois abre soz
 
 ## Usar
 
-1. **Base da Receita**: clique em "Baixar selecionados" e depois em "Preparar base". Só precisa fazer uma vez por mês.
-2. **Quem você quer encontrar**: escolha estado, cidade e atividade.
-3. **Buscar e baixar**: confira a quantidade e baixe o CSV.
-4. **Importar**: o arquivo entra em qualquer CRM. Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente.
+1. Na aba **Base da Receita**, clique em **Baixar** e depois em **Preparar base**. Só precisa fazer uma vez por mês, e você pode continuar usando a tela enquanto baixa.
+2. Na aba **Buscar empresas**, escolha estado, cidade e atividade e clique em **Buscar**.
+3. Confira a lista e clique em **Baixar lista de contatos**.
+4. O arquivo entra em qualquer CRM. Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente; o passo a passo está na aba **Ajuda**.
 
 O passo a passo completo, com solução para os problemas mais comuns, está no [MANUAL.md](MANUAL.md).
 

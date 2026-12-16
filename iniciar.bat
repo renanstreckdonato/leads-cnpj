@@ -38,7 +38,8 @@ echo.
 echo O Leads CNPJ vai abrir no navegador.
 echo Deixe esta janela aberta enquanto usa. Para encerrar, feche esta janela.
 echo.
-"%VENV%\Scripts\python.exe" -m streamlit run app.py --browser.gatherUsageStats false --server.showEmailPrompt false --server.address localhost --client.toolbarMode minimal
+rem configuracoes de servidor e de visual ficam em .streamlit\config.toml
+"%VENV%\Scripts\python.exe" -m streamlit run app.py
 pause
 exit /b 0
 

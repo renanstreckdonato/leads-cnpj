@@ -1,0 +1,19 @@
+[server]
+address = "localhost"
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"
+
+[theme]
+base = "light"
+primaryColor = "#16465C"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F2F4F5"
+textColor = "#1E2A30"
+font = "'Atkinson Hyperlegible Next', 'Segoe UI', sans-serif"
+baseRadius = "0.4rem"
+showSidebarBorder = true

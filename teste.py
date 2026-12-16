@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory() as d:
     (p / "zips").mkdir()
     for nome, linhas in [("Estabelecimentos0", ESTAB), ("Empresas0", EMP), ("Simples", SIMPLES),
                          ("Cnaes", ['"8630503";"Atividade médica ambulatorial"', '"6821801";"Corretagem de imóveis"']),
-                         ("Municipios", ['"8869";"SAO BORJA"', '"8105";"FLORIANOPOLIS"']), ("Socios0", ["x"])]:
+                         ("Municipios", ['"08869";"SAO BORJA"', '"8105";"FLORIANOPOLIS"']), ("Socios0", ["x"])]:
         with zipfile.ZipFile(p / "zips" / f"{nome}.zip", "w") as z:
             z.writestr(f"K3241.{nome.upper()}", "\n".join(linhas).encode("latin-1"))
 
@@ -42,12 +42,12 @@ with tempfile.TemporaryDirectory() as d:
     assert leads.pendentes(p) == []
     assert any("1 linha(s) com defeito" in m for m in avisos), avisos             # linha quebrada e contada
     locais, cnaes = leads.opcoes(p)
-    assert ("RS", "8869", "SAO BORJA") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
+    assert ("RS", "8869", "Sao Borja") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
 
     rs = leads.consultar(p, ufs=["RS"])
     assert sorted(rs.numero) == ["5555988882222", "5555999991111"], rs.numero.tolist()   # 9 inserido; 2o telefone usado
     cli = rs[rs.numero == "5555999991111"].iloc[0]
-    assert cli.nome == "CLÍNICA SÃO JOÃO" and cli.email == "a@x.com" and cli.municipio == "SAO BORJA"
+    assert cli.nome == "CLÍNICA SÃO JOÃO" and cli.email == "a@x.com" and cli.municipio == "Sao Borja"
     mei = rs[rs.numero == "5555988882222"].iloc[0]
     assert mei.nome == "FULANO DE TAL" and "123" not in mei.empresa                      # CPF removido da razao social
 

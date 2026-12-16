@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.3.0"
+VERSAO = "1.4.0"
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
 # Layout dos arquivos da Receita (sem cabecalho, separador ';', latin-1).
@@ -145,6 +145,10 @@ def _repetidos(pasta, aviso=lambda m: None):
         parcial.replace(rep)
 
 
+# codigo do municipio com ou sem zeros a esquerda ("0001" e "1") e o mesmo municipio
+_MUN = "ltrim(m.codigo, '0') = ltrim(e.municipio, '0')"
+
+
 def _tem(pasta, t):
     return any((Path(pasta) / "base").glob(f"{t}_*.parquet"))
 
@@ -154,13 +158,13 @@ def opcoes(pasta):
     b = _q(Path(pasta) / "base")
     con = duckdb.connect()
     nome = "coalesce(m.descricao, e.municipio)" if _tem(pasta, "municipio") else "e.municipio"
-    join = f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON m.codigo = e.municipio" if _tem(pasta, "municipio") else ""
+    join = f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON {_MUN}" if _tem(pasta, "municipio") else ""
     locais = con.execute(f"""SELECT DISTINCT e.uf, e.municipio, {nome} FROM read_parquet('{b}/estabele_*.parquet') e
         {join} ORDER BY 1, 3""").fetchall()
     cnaes = con.execute(f"SELECT codigo, descricao FROM read_parquet('{b}/cnae_*.parquet') ORDER BY 2").fetchall() \
         if _tem(pasta, "cnae") else []
     con.close()  # no Windows, arquivo aberto nao pode ser apagado nem substituido
-    return locais, cnaes
+    return [(uf, cod, nome.title()) for uf, cod, nome in locais], cnaes
 
 
 def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, portes=(), mei=None,
@@ -202,12 +206,14 @@ def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, por
         FROM read_parquet('{b}/estabele_*.parquet') e
         LEFT JOIN read_parquet('{b}/_repetidos.parquet') r ON r.celular = e.celular
         {f"LEFT JOIN read_parquet('{b}/empresa_*.parquet') emp ON emp.cnpj_basico = e.cnpj_basico" if tem_emp else ""}
-        {f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON m.codigo = e.municipio" if _tem(pasta, "municipio") else ""}
+        {f"LEFT JOIN read_parquet('{b}/municipio_*.parquet') m ON {_MUN}" if _tem(pasta, "municipio") else ""}
         WHERE {' AND '.join(onde)}
         QUALIFY row_number() OVER (PARTITION BY e.celular ORDER BY e.matriz DESC, e.abertura DESC) = 1
         ORDER BY municipio, nome {f'LIMIT {int(limite)}' if limite else ''}"""
     with duckdb.connect() as con:
-        return con.execute(sql, p).df()
+        df = con.execute(sql, p).df()
+    df["municipio"] = df["municipio"].str.title()
+    return df
 
 
 def _csv(df):
@@ -349,3 +355,15 @@ def baixar(pasta, mes, nome, tamanho, progresso=lambda feito: None):
     t = _tipo(nome)
     if t:
         (Path(pasta) / "base" / f"{t}_{Path(nome).stem}.parquet").unlink(missing_ok=True)
+
+
+def escolher_pasta(inicial):
+    """Abre a janela do Windows para escolher uma pasta; devolve o caminho ou None se cancelar."""
+    import subprocess
+    import sys
+    # em processo separado: o tkinter precisa da thread principal, e o Streamlit roda a tela em outra
+    codigo = ("import sys, tkinter as tk; from tkinter import filedialog; r = tk.Tk(); r.withdraw(); "
+              "r.attributes('-topmost', True); "
+              "print(filedialog.askdirectory(initialdir=sys.argv[1], title='Escolha a pasta de dados') or '')")
+    r = subprocess.run([sys.executable, "-c", codigo, str(inicial)], capture_output=True, text=True, timeout=600)
+    return r.stdout.strip() or None
