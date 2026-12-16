@@ -156,6 +156,7 @@ with tempfile.TemporaryDirectory() as d:
     assert not list((p / "zips").glob("*.parcial")) + list((p / "zips").glob("*.feitos"))
     assert not (p / "base" / "cnae_Cnaes.parquet").exists()          # conversao antiga invalidada
 srv.shutdown()
+srv.server_close()
 
 # ---- tela: abre, prepara em segundo plano, busca, pagina e baixa ----
 import os
@@ -170,6 +171,8 @@ with tempfile.TemporaryDirectory() as d:
         z.writestr("x", "\n".join(est(f"7{i:07d}", "0001", f"EMPRESA {i:03d}", "02", "20200101", "8630503", "RS", "8869",
                                      "55", f"9900{i:05d}", "") for i in range(120)).encode("latin-1"))
     tela = str(Path(__file__).with_name("app.py"))
+    import faulthandler, sys
+    faulthandler.dump_traceback_later(50, exit=False, file=sys.stderr)  # se a tela travar no CI, mostra onde
     at = AppTest.from_file(tela, default_timeout=60).run()
     assert not at.exception, at.exception
     [b for b in at.button if b.label == "Preparar base"][0].click().run()
