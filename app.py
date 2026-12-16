@@ -14,22 +14,15 @@ st.caption(f"Empresas ativas com celular, a partir dos dados abertos da Receita 
 # ---------- Configuração deste computador ----------
 CFG = Path.home() / ".leads-cnpj.json"
 cfg = json.loads(CFG.read_text("utf-8")) if CFG.exists() else {}
-with st.sidebar:
-    st.header("Configuração")
-    nome = st.text_input("Seu nome", cfg.get("nome", ""), help="Aparece no registro de exportações.").strip()
-    pasta = Path(st.text_input("Pasta de dados (neste computador)",
-                               cfg.get("dados", str(Path.home() / "leads-cnpj-dados"))))
-    equipe = Path(st.text_input(
-        "Pasta da equipe (compartilhada)", cfg.get("equipe", str(pasta / "equipe")),
-        help="Guarda o registro de exportações e os segmentos salvos. Para a equipe não repetir leads, "
-             "todos devem apontar para a mesma pasta compartilhada (OneDrive ou Google Drive)."))
-novo = {"nome": nome, "dados": str(pasta), "equipe": str(equipe)}
-if novo != cfg:
-    CFG.write_text(json.dumps(novo, ensure_ascii=False, indent=1), "utf-8")
-if not nome:
-    st.info("Para começar, escreva **seu nome** no campo à esquerda e aperte Enter.")
-    st.stop()
+pasta = Path(st.sidebar.text_input("Pasta de dados", cfg.get("dados", str(Path.home() / "leads-cnpj-dados")),
+                                   help="Onde ficam a base da Receita, o histórico e os segmentos salvos."))
+if str(pasta) != cfg.get("dados"):
+    CFG.write_text(json.dumps({"dados": str(pasta)}, ensure_ascii=False, indent=1), "utf-8")
 (pasta / "zips").mkdir(parents=True, exist_ok=True)
+# versoes ate a 1.1 guardavam historico e segmentos em "equipe/": traz para o lugar novo, uma vez
+for sub in ("historico", "segmentos"):
+    if (pasta / "equipe" / sub).is_dir() and not (pasta / sub).exists():
+        (pasta / "equipe" / sub).rename(pasta / sub)
 
 with st.expander("Como usar (leia na primeira vez)"):
     st.markdown("""
@@ -38,7 +31,7 @@ with st.expander("Como usar (leia na primeira vez)"):
 3. **Buscar e baixar** — confira a quantidade e baixe a lista de contatos em CSV.
 4. **Importar** — o CSV abre no Excel e entra em qualquer CRM; para a Prosa, o passo a passo aparece depois do download.
 
-Cada lead baixado fica registrado com o seu nome e não aparece de novo para ninguém da equipe.
+Cada lead baixado fica guardado no histórico e não aparece de novo nas próximas buscas.
 """)
 
 # ---------- Passo 1: base ----------
@@ -49,8 +42,7 @@ if prontos:
     data = datetime.date.fromtimestamp(max(f.stat().st_mtime for f in prontos))
     st.success(f"Base pronta ({len(prontos)} arquivo(s) de empresas, preparada em {data:%d/%m/%Y}).")
 else:
-    st.warning("Este computador ainda não tem a base. Baixe os arquivos abaixo, ou copie a pasta `base` de um "
-               f"colega para `{pasta}`.")
+    st.warning("Este computador ainda não tem a base. Baixe os arquivos abaixo e depois clique em Preparar base.")
 
 with st.expander("Baixar arquivos da Receita", expanded=not prontos and not falta):
     @st.cache_data(ttl=3600, show_spinner="Consultando a Receita...")
@@ -114,7 +106,7 @@ for k, v in PADRAO.items():
 
 # ---------- Passo 2: filtros ----------
 st.header("2. Quem você quer encontrar")
-segs = leads.segmentos(equipe)
+segs = leads.segmentos(pasta)
 PERSONALIZADO = "— montar os filtros —"
 
 
@@ -154,12 +146,16 @@ with st.expander("Mais filtros"):
     s1, s2 = st.columns([3, 1])
     nome_seg = s1.text_input("Salvar estes filtros como segmento", placeholder="Ex.: Clínicas em São Borja")
     if s2.button("Salvar segmento", disabled=not nome_seg.strip()):
-        leads.salvar_segmento(equipe, nome_seg, {k: st.session_state[k] for k in PADRAO})
-        st.toast(f"Segmento “{nome_seg.strip()}” salvo para a equipe.")
+        leads.salvar_segmento(pasta, nome_seg, {k: st.session_state[k] for k in PADRAO})
+        st.toast(f"Segmento “{nome_seg.strip()}” salvo.")
 
 # ---------- Passo 3: buscar e baixar ----------
 st.header("3. Buscar e baixar")
-ocultar = st.checkbox("Ocultar leads que a equipe já exportou", True)
+b1, b2 = st.columns([2, 1])
+ocultar = b1.checkbox("Ocultar leads que já exportei", True)
+lote = b2.number_input("Tamanho do lote (0 = todos)", 0, 1_000_000, 0, step=100,
+                       help="Traz no máximo essa quantidade por busca. Depois de baixar um lote, "
+                            "clique em Buscar de novo para receber o próximo.")
 if st.button("Buscar", type="primary"):
     if not (ufs or cnae_sel):
         st.warning("Escolha ao menos um estado ou uma atividade; sem filtro a lista teria milhões de linhas.")
@@ -170,7 +166,7 @@ if st.button("Buscar", type="primary"):
                 pasta, ufs, [mun_todos[m] for m in municipios], [rot_cnae[c] for c in cnae_sel], cnae_sec, portes,
                 {"Todos": None, "Só MEI": True, "Sem MEI": False}[mei],
                 datetime.date.today() - datetime.timedelta(days=int(dias)) if novas else None,
-                so_matriz, so_email, max_rep, equipe=equipe if ocultar else None)
+                so_matriz, so_email, max_rep, limite=lote or None, ocultar_exportados=ocultar)
             st.session_state.busca = {"segmento": st.session_state.seg if st.session_state.seg in segs else "",
                                       "filtros": {k: st.session_state[k] for k in PADRAO}}
             st.session_state.pop("baixou", None)
@@ -181,23 +177,29 @@ if st.button("Buscar", type="primary"):
 if "df" in st.session_state:
     df = st.session_state.df
     st.subheader(f"{len(df):,} leads com celular".replace(",", "."))
-    st.dataframe(df.head(50), hide_index=True)
+    POR_PAGINA = 50
+    paginas = max(1, -(-len(df) // POR_PAGINA))
+    pag = st.number_input(f"Página (de {paginas})", 1, paginas, 1) if paginas > 1 else 1
+    ini = (pag - 1) * POR_PAGINA
+    st.dataframe(df.iloc[ini:ini + POR_PAGINA], hide_index=True)
+    if paginas > 1:
+        st.caption(f"Mostrando {ini + 1} a {min(ini + POR_PAGINA, len(df))} de {len(df)}. O download leva todos.")
 
 
     def registrar():
-        leads.registrar(equipe, nome, st.session_state.busca["segmento"], st.session_state.busca["filtros"], df)
+        leads.registrar(pasta, st.session_state.busca["segmento"], st.session_state.busca["filtros"], df)
         st.session_state.baixou = True
 
 
     d1, d2 = st.columns(2)
     d1.download_button("Baixar lista de contatos (CSV)", leads.csv_prosa(df), "leads_cnpj_contatos.csv", "text/csv",
                        type="primary", disabled=df.empty or st.session_state.get("baixou", False), on_click=registrar,
-                       help="Registra estes leads no seu nome; eles não aparecem de novo para a equipe.")
+                       help="Guarda estes leads no histórico; eles não aparecem de novo nas próximas buscas.")
     d2.download_button("Baixar planilha de conferência (com CNPJ, cidade e CNAE)",
                        df.to_csv(sep=";", index=False).encode("utf-8-sig"), "leads_cnpj_conferencia.csv", "text/csv",
                        disabled=df.empty, help="Só para conferir; não registra nada.")
     if st.session_state.get("baixou"):
-        st.success(f"Arquivo baixado e {len(df)} leads registrados no nome de {nome}.")
+        st.success(f"Arquivo baixado e {len(df)} leads guardados no histórico.")
         st.header("4. Importar")
         st.markdown("""
 O arquivo `leads_cnpj_contatos.csv` abre no Excel e pode ser importado em qualquer CRM ou ferramenta de atendimento.
@@ -212,15 +214,15 @@ Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente:
 """)
 
 # ---------- Registro ----------
-with st.expander("Registro de exportações da equipe"):
-    reg = leads.historico(equipe)
+with st.expander("Histórico de exportações"):
+    reg = leads.historico(pasta)
     if reg:
-        st.dataframe([{"Quando": r["quando"].replace("T", " "), "Quem": r["usuario"], "Segmento": r["segmento"],
+        st.dataframe([{"Quando": r["quando"].replace("T", " "), "Segmento": r["segmento"],
                        "Leads": r["quantidade"],
                        "Filtros": ", ".join(str(x) for k in ("f_ufs", "f_mun", "f_cnae") for x in r["filtros"].get(k, []))}
                       for r in reg], hide_index=True)
     else:
-        st.caption("Nenhuma exportação registrada ainda.")
+        st.caption("Nenhuma exportação ainda.")
 
 st.divider()
 st.caption(f"Leads CNPJ {leads.VERSAO} · Desenvolvido por **Renan Streck Donato** · "

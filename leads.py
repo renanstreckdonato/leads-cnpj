@@ -19,7 +19,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.0.0"
+VERSAO = "1.2.0"
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
 # Layout dos arquivos da Receita (sem cabecalho, separador ';', latin-1).
@@ -153,9 +153,9 @@ def opcoes(pasta):
 
 
 def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, portes=(), mei=None,
-              abertura_desde=None, so_matriz=False, so_email=False, max_repeticoes=3, limite=None, equipe=None):
+              abertura_desde=None, so_matriz=False, so_email=False, max_repeticoes=3, limite=None, ocultar_exportados=False):
     """Uma linha por celular. mei: None (todos), True (so MEI) ou False (sem MEI).
-    equipe: pasta da equipe; quando informada, celulares ja exportados por qualquer pessoa ficam de fora."""
+    ocultar_exportados: deixa de fora os celulares que ja estao no historico de exportacoes."""
     b = _q(Path(pasta) / "base")
     tem_emp, tem_mei = _tem(pasta, "empresa"), _tem(pasta, "simples")
     if (portes and not tem_emp) or (mei is not None and not tem_mei):
@@ -179,8 +179,8 @@ def consultar(pasta, ufs=(), municipios=(), cnaes=(), cnae_secundario=False, por
         onde.append("e.matriz")
     if so_email:
         onde.append("e.email LIKE '%@%'")
-    if equipe and any((Path(equipe) / "historico").glob("*.csv")):
-        onde.append(f"""NOT EXISTS (SELECT 1 FROM read_csv('{_q(Path(equipe) / "historico")}/*.csv', delim=';',
+    if ocultar_exportados and any((Path(pasta) / "historico").glob("*.csv")):
+        onde.append(f"""NOT EXISTS (SELECT 1 FROM read_csv('{_q(Path(pasta) / "historico")}/*.csv', delim=';',
             header=true, columns={{'cnpj': 'VARCHAR', 'numero': 'VARCHAR'}}) h WHERE h.numero = e.celular)""")
     razao = "emp.razao_social" if tem_emp else "NULL"
     sql = f"""SELECT coalesce(nullif(e.nome_fantasia, ''), {razao}, e.cnpj) AS nome, e.celular AS numero,
@@ -208,41 +208,39 @@ def csv_prosa(df):
     return out.to_csv(sep=";", index=False).encode("utf-8-sig")
 
 
-# ---- Trabalho em equipe: historico de exportacoes e segmentos salvos ----
-# Um arquivo por exportacao/segmento (nunca um arquivo unico reescrito): pasta sincronizada
-# (OneDrive, Drive) nao gera conflito quando duas pessoas usam ao mesmo tempo.
+# ---- Historico de exportacoes e segmentos salvos (uso individual, dentro da pasta de dados) ----
 def _slug(texto):
     return re.sub(r"[^\w-]+", "_", texto.strip()) or "sem_nome"
 
 
-def registrar(equipe, usuario, segmento, filtros, df):
-    """Grava quem exportou o que: lista de CNPJ/celular (para nao repetir) e um resumo (para o registro)."""
-    h = Path(equipe) / "historico"
+def registrar(pasta, segmento, filtros, df):
+    """Guarda o que foi exportado: CNPJ/celular (para nao repetir) e um resumo (para o historico)."""
+    h = Path(pasta) / "historico"
     h.mkdir(parents=True, exist_ok=True)
     agora = datetime.datetime.now()
-    nome = f"{agora:%Y%m%d-%H%M%S}_{_slug(usuario)}"
+    nome = f"{agora:%Y%m%d-%H%M%S}"
     df[["cnpj", "numero"]].to_csv(h / f"{nome}.csv", sep=";", index=False)
     (h / f"{nome}.json").write_text(json.dumps(
-        {"quando": agora.isoformat(timespec="seconds"), "usuario": usuario, "segmento": segmento,
-         "quantidade": len(df), "filtros": filtros}, ensure_ascii=False, indent=1), "utf-8")
+        {"quando": agora.isoformat(timespec="seconds"), "segmento": segmento, "quantidade": len(df),
+         "filtros": filtros}, ensure_ascii=False, indent=1), "utf-8")
 
 
-def historico(equipe):
+def historico(pasta):
     """Resumos das exportacoes, da mais recente para a mais antiga."""
-    arqs = sorted((Path(equipe) / "historico").glob("*.json"), reverse=True)
+    arqs = sorted((Path(pasta) / "historico").glob("*.json"), reverse=True)
     return [json.loads(a.read_text("utf-8")) for a in arqs]
 
 
-def salvar_segmento(equipe, nome, filtros):
-    s = Path(equipe) / "segmentos"
+def salvar_segmento(pasta, nome, filtros):
+    s = Path(pasta) / "segmentos"
     s.mkdir(parents=True, exist_ok=True)
     (s / f"{_slug(nome)}.json").write_text(json.dumps({"nome": nome.strip(), "filtros": filtros},
                                                       ensure_ascii=False, indent=1), "utf-8")
 
 
-def segmentos(equipe):
-    """{nome: filtros} dos segmentos salvos na pasta da equipe."""
-    itens = [json.loads(a.read_text("utf-8")) for a in sorted((Path(equipe) / "segmentos").glob("*.json"))]
+def segmentos(pasta):
+    """{nome: filtros} dos segmentos salvos."""
+    itens = [json.loads(a.read_text("utf-8")) for a in sorted((Path(pasta) / "segmentos").glob("*.json"))]
     return {i["nome"]: i["filtros"] for i in itens}
 
 

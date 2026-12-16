@@ -17,7 +17,8 @@ Gratuito, de código aberto e roda no seu próprio computador (Windows). Nenhum 
 - **Filtra** por estado, cidade, atividade (CNAE), porte, MEI e data de abertura. Dá para buscar só empresas abertas nos últimos dias.
 - **Entrega só o que serve para contato**: empresas ativas, com celular no padrão `55 + DDD + 9 dígitos`, uma linha por número.
 - **Descarta telefone de contador**: celular que aparece em várias empresas fica de fora.
-- **Funciona em equipe**: guarda quem exportou o quê e não repete lead entre colegas.
+- **Não repete lead**: guarda o que você já exportou e esconde nas próximas buscas.
+- **Trabalha em lotes**: peça 200 por vez e busque de novo para receber os próximos.
 - **Segmentos salvos**: monte o filtro uma vez e reutilize com um clique.
 - **Cuida da privacidade**: o CSV não leva CPF nem dados de sócios.
 
@@ -64,7 +65,7 @@ Os dados de CNPJ são públicos, mas isso não libera qualquer uso. Quem usa a l
 - Use somente para **contato profissional** com a empresa, identifique-se e pare quando pedirem (opt-out).
 - **MEI é pessoa física.** Nesses casos os dados são pessoais e a LGPD se aplica por inteiro.
 - **Não faça disparo em massa no WhatsApp** para quem nunca falou com você. Além de incomodar, costuma bloquear o número.
-- O programa não exporta CPF nem sócios, e o registro de exportações ajuda a prestar contas do que foi feito.
+- O programa não exporta CPF nem sócios, e o histórico de exportações ajuda a prestar contas do que foi feito.
 
 Este projeto não é aconselhamento jurídico. Em dúvida, consulte quem cuida de privacidade na sua empresa.
 
@@ -73,7 +74,7 @@ Este projeto não é aconselhamento jurídico. Em dúvida, consulte quem cuida d
 | Arquivo | Papel |
 |---|---|
 | `app.py` | Tela ([Streamlit](https://streamlit.io)) |
-| `leads.py` | Lógica: download, preparo, consulta ([DuckDB](https://duckdb.org)) e equipe |
+| `leads.py` | Lógica: download, preparo, consulta ([DuckDB](https://duckdb.org)) e histórico |
 | `teste.py` | Auto-teste com dados fictícios e um servidor falso |
 | `iniciar.bat` | Prepara o ambiente e abre o programa |
 | `instalar.ps1` | Instalador de uma linha |

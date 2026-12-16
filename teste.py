@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory() as d:
     mei = rs[rs.numero == "5555988882222"].iloc[0]
     assert mei.nome == "FULANO DE TAL" and "123" not in mei.empresa                      # CPF removido da razao social
 
+    assert len(leads.consultar(p, ufs=["RS"], limite=1)) == 1                              # lote
     assert len(leads.consultar(p, ufs=["RS"], max_repeticoes=10)) == 3                   # contador entra, 1 linha por celular
     assert leads.consultar(p, ufs=["RS"], mei=True).numero.tolist() == ["5555988882222"]
     assert leads.consultar(p, ufs=["RS"], mei=False).numero.tolist() == ["5555999991111"]
@@ -58,17 +59,16 @@ with tempfile.TemporaryDirectory() as d:
     (p / "base" / "_repetidos.parquet").unlink()                                         # preparo interrompido
     assert len(leads.consultar(p, ufs=["RS"])) == 2 and (p / "base" / "_repetidos.parquet").exists()
 
-    # equipe: exportou, nao aparece mais para ninguem; registro e segmentos ficam em arquivos separados
-    eq = p / "equipe"
-    assert leads.historico(eq) == [] and leads.segmentos(eq) == {}
-    assert len(leads.consultar(p, ufs=["RS"], equipe=eq)) == 2                           # sem historico: nada some
-    leads.registrar(eq, "Lucas D.", "Clínicas SB", {"f_ufs": ["RS"]}, rs[rs.numero == "5555999991111"])
-    assert leads.consultar(p, ufs=["RS"], equipe=eq).numero.tolist() == ["5555988882222"]
-    assert len(leads.consultar(p, ufs=["RS"])) == 2                                      # sem equipe: mostra tudo
-    reg = leads.historico(eq)
-    assert reg[0]["usuario"] == "Lucas D." and reg[0]["quantidade"] == 1 and reg[0]["segmento"] == "Clínicas SB"
-    leads.salvar_segmento(eq, "Clínicas / São Borja", {"f_ufs": ["RS"], "f_rep": 3})
-    assert leads.segmentos(eq) == {"Clínicas / São Borja": {"f_ufs": ["RS"], "f_rep": 3}}
+    # historico: o que foi exportado nao volta nas proximas buscas; segmentos salvos
+    assert leads.historico(p) == [] and leads.segmentos(p) == {}
+    assert len(leads.consultar(p, ufs=["RS"], ocultar_exportados=True)) == 2             # sem historico: nada some
+    leads.registrar(p, "Clínicas SB", {"f_ufs": ["RS"]}, rs[rs.numero == "5555999991111"])
+    assert leads.consultar(p, ufs=["RS"], ocultar_exportados=True).numero.tolist() == ["5555988882222"]
+    assert len(leads.consultar(p, ufs=["RS"])) == 2                                      # sem ocultar: mostra tudo
+    reg = leads.historico(p)
+    assert reg[0]["quantidade"] == 1 and reg[0]["segmento"] == "Clínicas SB"
+    leads.salvar_segmento(p, "Clínicas / São Borja", {"f_ufs": ["RS"], "f_rep": 3})
+    assert leads.segmentos(p) == {"Clínicas / São Borja": {"f_ufs": ["RS"], "f_rep": 3}}
 
     txt = leads.csv_prosa(rs).decode("utf-8-sig").splitlines()
     assert txt[0] == "nome;numero;email;cpf;dataNascimento;primeiroNome;ultimoNome;Empresa"

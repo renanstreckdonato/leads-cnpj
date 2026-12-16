@@ -13,16 +13,13 @@ Sempre que quiser usar, abra o `iniciar.bat`. A janela preta precisa ficar abert
 
 ## Configurar (lado esquerdo da tela)
 
-- **Seu nome**: aparece no registro de exportações.
-- **Pasta de dados**: onde fica a base da Receita neste computador. Não precisa mudar.
-- **Pasta da equipe**: só importa se mais de uma pessoa usa. Nesse caso, todos apontam para a mesma pasta compartilhada (OneDrive ou Google Drive), senão um colega pode receber leads que você já exportou.
+- **Pasta de dados**: onde ficam a base da Receita, o histórico e os segmentos salvos. Não precisa mudar.
 
 ## Passo 1 — Base da Receita
 
 A base é a lista de empresas. Ela muda uma vez por mês.
 
-- **Jeito rápido**: se um colega já preparou a base, copie a pasta `base` dele para dentro da sua pasta de dados.
-- **Jeito demorado**: abra "Baixar arquivos da Receita", clique em "Baixar selecionados" e depois em "Preparar base". O site da Receita é lento e isso pode levar horas. Se cair, clique de novo que ele continua.
+Abra "Baixar arquivos da Receita", clique em "Baixar selecionados" e depois em "Preparar base". O site da Receita é lento e isso pode levar horas. Se cair, clique de novo que ele continua.
 
 Quando aparecer "Base pronta" em verde, pode seguir.
 
@@ -31,16 +28,18 @@ Quando aparecer "Base pronta" em verde, pode seguir.
 - Escolha um **segmento salvo** e os filtros se preenchem sozinhos, ou
 - monte os filtros: estado, cidade e atividade da empresa. Em atividade, digite parte do nome (por exemplo `odontol`, `imobili`, `restaurante`).
 
-Em "Mais filtros" dá para pedir só empresas abertas recentemente, só MEI, só com e-mail, e salvar os filtros atuais como um novo segmento para a equipe.
+Em "Mais filtros" dá para pedir só empresas abertas recentemente, só MEI, só com e-mail, e salvar os filtros atuais como um novo segmento.
 
 ## Passo 3 — Buscar e baixar
 
-1. Clique em **Buscar** e confira a quantidade e a amostra.
+1. Clique em **Buscar** e confira a quantidade. A tabela mostra 50 por página; use o campo **Página** para ver as demais.
 2. Clique em **Baixar lista de contatos (CSV)**. O arquivo vai para a pasta Downloads.
 
-Ao baixar, esses leads ficam registrados no seu nome e não aparecem mais para ninguém da equipe. Por isso, só baixe o que você realmente vai usar.
+Ao baixar, esses leads vão para o histórico e não aparecem mais nas próximas buscas. Por isso, só baixe o que você realmente vai usar.
 
-A "planilha de conferência" serve só para olhar os dados (CNPJ, cidade, atividade) e não registra nada.
+Para trabalhar aos poucos, preencha **Tamanho do lote** (por exemplo 200): cada busca traz no máximo essa quantidade, e depois de baixar é só buscar de novo para receber o próximo lote.
+
+A "planilha de conferência" serve só para olhar os dados (CNPJ, cidade, atividade) e não entra no histórico.
 
 ## Passo 4 — Importar
 
@@ -66,5 +65,5 @@ Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente:
 |---|---|
 | "Não consegui falar com o site da Receita" | O site está fora do ar ou a internet caiu. Tente mais tarde. |
 | "O layout não bate com o esperado" | A Receita mudou o arquivo. Abra um chamado no GitHub do projeto. |
-| A busca não traz ninguém | Tire filtros, ou desmarque "Ocultar leads que a equipe já exportou" para conferir. |
+| A busca não traz ninguém | Tire filtros, ou desmarque "Ocultar leads que já exportei" para conferir. |
 | A janela preta fechou sozinha | Abra o `iniciar.bat` de novo. Se repetir, tire uma foto e abra um chamado no GitHub do projeto. |
