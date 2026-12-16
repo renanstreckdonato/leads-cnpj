@@ -20,3 +20,12 @@ jobs:
           $erros = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD\instalar.ps1", [ref]$null, [ref]$erros)
           if ($erros) { $erros; exit 1 }
+      - name: Instalador monta a janela e marca as etapas
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          # roda o instalador sem abrir a janela e exercita a marcacao das etapas
+          $codigo = (Get-Content instalar.ps1 -Raw) -replace '\[void\]\$form\.ShowDialog\(\)', ''
+          Invoke-Expression $codigo
+          Passo 0 'agora'; Passo 0 'ok'; Passo 1 'erro'
+          if ($etapas[0].ForeColor.G -ne 120) { throw 'etapa 0 nao ficou verde' }

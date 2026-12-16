@@ -86,7 +86,9 @@ function Passo($i, $estado) {
     $marca = @{ agora = [char]0x25CF; ok = [char]0x2714; erro = [char]0x2716 }[$estado]
     $etapas[$i].Text = "$marca  $($nomes[$i])"
     $etapas[$i].ForeColor = @{ agora = $azul; ok = [System.Drawing.Color]::FromArgb(30, 120, 70); erro = [System.Drawing.Color]::FromArgb(180, 40, 40) }[$estado]
-    $etapas[$i].Font = New-Object System.Drawing.Font('Segoe UI', 10, $(if ($estado -eq 'agora') { 'Bold' } else { 'Regular' }))
+    # estilo com tipo explicito: com texto, o PowerShell nao sabe qual construtor de Font usar
+    $estilo = [System.Drawing.FontStyle]$(if ($estado -eq 'agora') { 'Bold' } else { 'Regular' })
+    $etapas[$i].Font = New-Object System.Drawing.Font('Segoe UI', [single]10, $estilo)
     [System.Windows.Forms.Application]::DoEvents()
 }
 
