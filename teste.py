@@ -39,8 +39,9 @@ with tempfile.TemporaryDirectory() as d:
             z.writestr(f"K3241.{nome.upper()}", "\n".join(linhas).encode("cp1252"))
 
     assert len(leads.pendentes(p)) == 5          # Socios e ignorado
-    avisos = []
-    leads.preparar(p, aviso=avisos.append)
+    avisos, fracoes = [], []
+    leads.preparar(p, aviso=avisos.append, progresso=fracoes.append)
+    assert fracoes == sorted(fracoes) and fracoes[-1] == 1 and 0 <= fracoes[0], fracoes   # so avanca, termina em 100%
     assert leads.pendentes(p) == []
     import duckdb                                                  # arquivo da Receita em Windows-1252
     with duckdb.connect() as c:

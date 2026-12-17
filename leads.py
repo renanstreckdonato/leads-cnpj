@@ -20,7 +20,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.6.3"
+VERSAO = "1.7.0"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
@@ -123,16 +123,19 @@ def pendentes(pasta):
     return out
 
 
-def preparar(pasta, aviso=print):
+def preparar(pasta, aviso=print, progresso=lambda fracao: None):
     pasta = Path(pasta)
     base = pasta / "base"
     tmp = base / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     (pasta / "zips").mkdir(exist_ok=True)
     con = duckdb.connect()
-    for z in pendentes(pasta):
+    lista = pendentes(pasta)
+    for k, z in enumerate(lista):
         t = _tipo(z.name)
-        aviso(f"Convertendo {z.name}...")
+        passo = f"Preparando {z.name} ({k + 1} de {len(lista)})"
+        aviso(f"{passo}: convertendo o texto...")
+        progresso(k / len(lista))
         csv = tmp / f"{z.stem}.csv"
         # A Receita grava em Windows-1252 (aspas curvas, travessao...). O latin-1 do DuckDB recusa esses
         # bytes, entao o arquivo e convertido para UTF-8 aqui, contando as linhas no caminho.
@@ -141,9 +144,12 @@ def preparar(pasta, aviso=print):
             with zipfile.ZipFile(z) as zf, \
                     io.TextIOWrapper(zf.open(zf.namelist()[0]), "cp1252", errors="replace", newline="") as f, \
                     open(csv, "w", encoding="utf-8", newline="") as saida:
+                tamanho, feito = zf.infolist()[0].file_size or 1, 0
                 for bloco in iter(lambda: f.read(1 << 24), ""):
                     saida.write(bloco)
                     linhas, ultimo = linhas + bloco.count("\n"), bloco[-1:]
+                    feito += len(bloco)  # cp1252: um caractere por byte
+                    progresso((k + 0.4 * min(feito / tamanho, 1)) / len(lista))
         except BaseException as e:
             csv.unlink(missing_ok=True)
             if not isinstance(e, (zipfile.BadZipFile, EOFError)):
@@ -169,6 +175,8 @@ def preparar(pasta, aviso=print):
             if lidas == 0 or ok < 0.9 * lidas:
                 raise ValueError(f"{z.name}: o layout não bate com o esperado ({len(LAYOUT[t])} colunas). "
                                  "A Receita pode ter mudado o arquivo.")
+            aviso(f"{passo}: gravando a base. Este passo não mostra avanço e pode levar alguns minutos.")
+            progresso((k + 0.5) / len(lista))
             if linhas > lidas:
                 aviso(f"{z.name}: {linhas - lidas:,} linha(s) com defeito foram ignoradas.".replace(",", "."))
             con.execute(f"COPY ({SELECT[t]}) TO '{_q(parcial)}' (FORMAT parquet)")
@@ -176,6 +184,7 @@ def preparar(pasta, aviso=print):
                 con.execute(f"COPY ({RESUMO}) TO '{_q(resumo_parcial)}' (FORMAT parquet)")
                 resumo_parcial.replace(resumo)
             parcial.replace(destino)
+            progresso((k + 1) / len(lista))
         finally:
             csv.unlink(missing_ok=True)
             parcial.unlink(missing_ok=True)

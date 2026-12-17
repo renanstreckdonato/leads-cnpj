@@ -4,6 +4,7 @@ import html
 import json
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import altair as alt
@@ -107,14 +108,14 @@ if str(pasta) != cfg.get("dados"):
 # No Streamlit, qualquer clique recarrega a pagina e interromperia um trabalho de horas feito dentro dela.
 @st.cache_resource
 def tarefa():
-    return {"rodando": False, "fim": False, "texto": "", "fracao": None, "erro": None, "log": []}
+    return {"rodando": False, "fim": False, "texto": "", "fracao": None, "erro": None, "log": [], "inicio": 0}
 
 
 def em_segundo_plano(trabalho):
     t = tarefa()
     if t["rodando"]:
         return
-    t.update(rodando=True, fim=False, texto="Começando...", fracao=None, erro=None, log=[])
+    t.update(rodando=True, fim=False, texto="Começando...", fracao=None, erro=None, log=[], inicio=time.time())
 
     def alvo():
         try:
@@ -127,14 +128,29 @@ def em_segundo_plano(trabalho):
     threading.Thread(target=alvo, daemon=True).start()
 
 
+def duracao(seg):
+    seg = int(seg)
+    if seg < 60:
+        return f"{seg} s"
+    if seg < 3600:
+        return f"{seg // 60} min"
+    return f"{seg // 3600} h {seg % 3600 // 60:02d} min"
+
+
 @st.fragment(run_every="2s")
 def andamento():
     t = tarefa()
     if t["rodando"]:
-        if t["fracao"] is not None:
-            st.progress(t["fracao"], text=t["texto"])
+        passou = time.time() - t["inicio"]
+        tempo = f"Rodando há {duracao(passou)}"
+        f = t["fracao"]
+        if f is not None and f >= 0.02 and passou > 20:  # antes disso a estimativa pula demais
+            tempo += f" · falta cerca de {duracao(passou * (1 - f) / f)}"
+        if f is not None:
+            st.progress(min(f, 1.0), text=f"**{f:.0%}** · {t['texto']}")
         else:
             st.info(t["texto"])
+        st.caption(tempo)
         st.caption("Pode continuar usando a tela. Não feche a janela preta do programa.")
     elif t["fim"]:
         t["fim"] = False
@@ -157,9 +173,12 @@ def baixado(n, tam):
 def baixar_todos(t, pasta, mes, escolha, arqs):
     # os pequenos primeiro: nomes de cidades e atividades chegam em segundos, nao depois de horas
     escolha = sorted(escolha, key=arqs.get)
+    total, antes = sum(arqs[n] for n in escolha) or 1, 0
     for k, n in enumerate(escolha, 1):
-        leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k: t.update(
-            fracao=f / arqs[n], texto=f"Baixando {n} ({k} de {len(escolha)}): {gb(f)} de {gb(arqs[n])}"))
+        leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k, antes=antes: t.update(
+            fracao=(antes + f) / total,
+            texto=f"Baixando {n} ({k} de {len(escolha)}) · {gb(antes + f)} de {gb(total)}"))
+        antes += arqs[n]
 
 
 t = tarefa()
@@ -227,6 +246,33 @@ if not cfg.get("guia"):
 prontos = list((pasta / "base").glob("estabele_*.parquet"))
 falta = leads.pendentes(pasta)
 
+# ---------- Aviso de versão nova ----------
+@st.cache_data(ttl=3600, show_spinner=False)
+def versao_remota():
+    return leads.versao_remota()
+
+
+def atualizar_agora(chave):
+    if st.button(f"Atualizar para {nova} e reiniciar", type="primary", disabled=t["rodando"], key=chave):
+        try:
+            with st.spinner("Baixando e instalando a versão nova...", show_time=True):
+                leads.atualizar(AQUI)
+            leads.reiniciar(AQUI / "app.py", st.get_option("server.port"))
+            st.success("Atualizado. O programa vai reiniciar e esta página volta sozinha em alguns segundos.")
+        except Exception as e:
+            st.error(f"Não consegui atualizar: {e}")
+    if t["rodando"]:
+        st.caption("Espere o download ou o preparo terminar para atualizar.")
+
+
+git = (AQUI / ".git").exists()  # instalado com git: atualiza com git pull
+nova = None if git else versao_remota()
+if nova:
+    with st.container(border=True):
+        st.markdown(f"**Versão {nova} disponível.** Você está na {leads.VERSAO}. "
+                    f"[Veja o que mudou]({leads.REPO}/commits/main). Seus dados e configurações são mantidos.")
+        atualizar_agora("atualizar_topo")
+
 # ---------- Faixa de situação: base, pasta e andamento ----------
 if prontos:
     data = datetime.date.fromtimestamp(max(f.stat().st_mtime for f in prontos))
@@ -283,7 +329,7 @@ with tab["Base da Receita"]:
             def aviso(m):
                 t["log"].append(m)
                 t["texto"] = m
-            leads.preparar(pasta, aviso=aviso)
+            leads.preparar(pasta, aviso=aviso, progresso=lambda f: t.update(fracao=f))
 
         if st.button(f"Preparar {len(falta)} arquivo(s)" if falta else "Preparar base", type="primary",
                      disabled=not falta or t["rodando"]):
@@ -309,11 +355,6 @@ with tab["Histórico"]:
 
 
 # ---------- Aba: Configurações ----------
-@st.cache_data(ttl=3600, show_spinner="Procurando atualização...")
-def versao_remota():
-    return leads.versao_remota()
-
-
 with tab["Configurações"]:
     c1, c2 = st.columns(2, gap="large")
     with c1:
@@ -323,22 +364,11 @@ with tab["Configurações"]:
         st.button("Escolher pasta…", on_click=escolher)
     with c2:
         st.subheader("Atualizar o programa")
-        git = (AQUI / ".git").exists()
-        nova = None if git else versao_remota()
         if git:
             st.caption(f"Versão {leads.VERSAO}. Instalado com git: atualize com git pull.")
         elif nova:
             st.write(f"Você tem a versão {leads.VERSAO}. A versão {nova} já está disponível.")
-            if st.button(f"Atualizar para {nova} e reiniciar", type="primary", disabled=t["rodando"]):
-                try:
-                    with st.spinner("Baixando e instalando. Leva menos de um minuto..."):
-                        leads.atualizar(AQUI)
-                    leads.reiniciar(AQUI / "app.py", st.get_option("server.port"))
-                    st.success("Atualizado. O programa vai reiniciar e esta página volta sozinha em alguns segundos.")
-                except Exception as e:
-                    st.error(f"Não consegui atualizar: {e}")
-            if t["rodando"]:
-                st.caption("Espere o download ou o preparo terminar para atualizar.")
+            atualizar_agora("atualizar_config")
         else:
             st.success(f"Você está na versão mais recente ({leads.VERSAO}).")
             if st.button("Procurar de novo"):
@@ -354,7 +384,8 @@ with tab["Configurações"]:
         certeza = st.checkbox("Entendo que vou precisar baixar e preparar tudo de novo", key="certeza_base")
         if st.button("Apagar a base", disabled=not certeza or t["rodando"]):
             try:
-                leads.apagar_base(pasta)
+                with st.spinner("Apagando os arquivos...", show_time=True):
+                    leads.apagar_base(pasta)
                 st.cache_data.clear()
                 st.session_state.pop("df", None)
                 st.rerun()
@@ -367,7 +398,8 @@ with tab["Configurações"]:
         certeza = st.checkbox("Entendo que vou perder o histórico e os segmentos salvos", key="certeza_zerar")
         if st.button("Zerar o programa", disabled=not certeza or t["rodando"]):
             try:
-                leads.zerar(pasta)
+                with st.spinner("Apagando os arquivos...", show_time=True):
+                    leads.zerar(pasta)
                 CFG.unlink(missing_ok=True)
                 st.cache_data.clear()
                 st.session_state.clear()
@@ -410,18 +442,19 @@ Leia os [termos de uso]({leads.REPO}/blob/main/TERMOS.md).
 """)
 
 if prontos:
-    @st.cache_data(show_spinner="Carregando filtros...")
+    @st.cache_data(show_spinner=False)
     def opcoes(p, _versao):
         return leads.opcoes(p)
 
     versao_base = max(f.stat().st_mtime for f in (pasta / "base").glob("*.parquet"))
-    locais, cnaes = opcoes(str(pasta), versao_base)
+    with st.spinner("Carregando estados, cidades e atividades...", show_time=True):
+        locais, cnaes = opcoes(str(pasta), versao_base)
     mun_todos = {f"{n} ({uf})": cod for uf, cod, n in locais}
     rot_cnae = {f"{d} ({c})": c for c, d in cnaes}
 
 
 # ---------- Aba: Estatísticas ----------
-@st.cache_data(show_spinner="Calculando as estatísticas... na base completa pode levar alguns segundos.")
+@st.cache_data(show_spinner=False)
 def estatisticas(p, ufs, municipios, _versao):
     return leads.estatisticas(p, ufs, municipios)
 
@@ -446,7 +479,8 @@ with tab["Estatísticas"]:
         e_mun = f2.multiselect("Cidade", [m for m in sorted(mun_todos) if m[-3:-1] in e_ufs], key="e_mun",
                                disabled=not e_ufs, placeholder="Todas as cidades do estado")
         try:
-            est = estatisticas(str(pasta), tuple(e_ufs), tuple(mun_todos[m] for m in e_mun), versao_base)
+            with st.spinner("Calculando as estatísticas... na base completa pode levar alguns segundos.", show_time=True):
+                est = estatisticas(str(pasta), tuple(e_ufs), tuple(mun_todos[m] for m in e_mun), versao_base)
         except Exception as e:
             st.error(f"Não consegui calcular: {e}")
             est = None
@@ -577,7 +611,7 @@ with tab["Buscar empresas"]:
                     st.warning("Escolha ao menos um estado ou uma atividade; sem filtro a lista teria milhões de linhas.")
                 else:
                     try:
-                        with st.spinner("Buscando empresas... na base completa pode levar alguns segundos."):
+                        with st.spinner("Buscando empresas... na base completa pode levar alguns segundos.", show_time=True):
                             st.session_state.df = leads.consultar(
                                 pasta, ufs, [mun_todos[m] for m in municipios], [rot_cnae[c] for c in cnae_sel],
                                 cnae_sec, portes, {"Todos": None, "Só MEI": True, "Sem MEI": False}[mei],

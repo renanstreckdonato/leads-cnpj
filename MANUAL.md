@@ -37,7 +37,7 @@ A tela tem seis abas: **Buscar empresas**, **Estatísticas**, **Base da Receita*
 ## Configurações
 
 - **Pasta de dados**: onde ficam a base da Receita, o histórico e os segmentos salvos. Use **Escolher pasta…** para trocar, por exemplo, para um disco com mais espaço.
-- **Atualizar o programa**: quando sai uma versão nova, aparece o botão **Atualizar e reiniciar**. O programa baixa a versão nova, reinicia e a página volta sozinha. Seus dados não são tocados.
+- **Atualizar o programa**: quando sai uma versão nova, um aviso aparece no alto da tela ao abrir o programa, com o botão **Atualizar e reiniciar** (o mesmo botão fica aqui). O programa baixa a versão nova, reinicia e a página volta sozinha. Seus dados não são tocados.
 - **Apagar a base e baixar de novo**: apaga os downloads e a base preparada. O histórico e os segmentos continuam.
 - **Zerar o programa**: deixa como recém-instalado, sem base, histórico, segmentos nem configurações.
 - **Ver o guia inicial de novo**.
