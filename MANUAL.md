@@ -97,6 +97,7 @@ Na [Prosa](https://prosa.cloud), o layout já é o da Importação Inteligente. 
 | "Não consegui falar com o site da Receita" | O site está fora do ar ou a internet caiu. Tente mais tarde. |
 | "O layout não bate com o esperado" | A Receita mudou o arquivo. Abra um chamado no GitHub do projeto. |
 | A busca não traz ninguém | Tire filtros, ou desmarque "Ocultar leads que já exportei" para conferir. |
+| Quer interromper um download ou preparo | Clique em **Parar** embaixo da barra de andamento. O que já foi feito fica guardado; clique em **Baixar** ou **Preparar** para continuar. |
 | Quer recomeçar do zero | Em **Configurações**, use **Apagar a base** (mantém histórico e segmentos) ou **Zerar o programa** (apaga tudo). |
 | Cidades aparecem como número | Falta o arquivo **Municipios**. Baixe e prepare na aba **Base da Receita**. |
 | A janela preta fechou sozinha | Abra o `iniciar.bat` de novo. Se repetir, tire uma foto e abra um chamado no GitHub do projeto. |

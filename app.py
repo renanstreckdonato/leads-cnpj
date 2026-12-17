@@ -108,18 +108,33 @@ if str(pasta) != cfg.get("dados"):
 # No Streamlit, qualquer clique recarrega a pagina e interromperia um trabalho de horas feito dentro dela.
 @st.cache_resource
 def tarefa():
-    return {"rodando": False, "fim": False, "texto": "", "fracao": None, "erro": None, "log": [], "inicio": 0}
+    return {"rodando": False, "fim": False, "texto": "", "fracao": None, "erro": None, "log": [], "inicio": 0,
+            "parar": False, "parado": False}
+
+
+class Parado(Exception):
+    pass
+
+
+def avanca(t, **mudancas):
+    """Atualiza o andamento e e o ponto onde o botao Parar interrompe o trabalho."""
+    if t["parar"]:
+        raise Parado
+    t.update(mudancas)
 
 
 def em_segundo_plano(trabalho):
     t = tarefa()
     if t["rodando"]:
         return
-    t.update(rodando=True, fim=False, texto="Começando...", fracao=None, erro=None, log=[], inicio=time.time())
+    t.update(rodando=True, fim=False, texto="Começando...", fracao=None, erro=None, log=[], inicio=time.time(),
+             parar=False, parado=False)
 
     def alvo():
         try:
             trabalho(t)
+        except Parado:  # downloads e preparo guardam o que ja fizeram: da para continuar depois
+            t["parado"] = True
         except Exception as e:  # mostra o motivo na tela em vez de sumir com a thread
             t["erro"] = str(e)
         finally:
@@ -150,7 +165,14 @@ def andamento():
             st.progress(min(f, 1.0), text=f"**{f:.0%}** · {t['texto']}")
         else:
             st.info(t["texto"])
-        st.caption(tempo)
+        c1, c2 = st.columns([5, 1], vertical_alignment="center")
+        if t["parar"]:
+            c1.caption(f"{tempo} · Parando: termina o passo atual, o que pode levar até alguns minutos.")
+        else:
+            c1.caption(tempo)
+            if c2.button("Parar", width="stretch", help="Interrompe. O que já foi feito fica guardado."):
+                t["parar"] = True
+                st.rerun(scope="fragment")
         st.caption("Pode continuar usando a tela. Não feche a janela preta do programa.")
     elif t["fim"]:
         t["fim"] = False
@@ -175,7 +197,7 @@ def baixar_todos(t, pasta, mes, escolha, arqs):
     escolha = sorted(escolha, key=arqs.get)
     total, antes = sum(arqs[n] for n in escolha) or 1, 0
     for k, n in enumerate(escolha, 1):
-        leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k, antes=antes: t.update(
+        leads.baixar(pasta, mes, n, arqs[n], lambda f, n=n, k=k, antes=antes: avanca(t,
             fracao=(antes + f) / total,
             texto=f"Baixando {n} ({k} de {len(escolha)}) · {gb(antes + f)} de {gb(total)}"))
         antes += arqs[n]
@@ -262,7 +284,8 @@ def atualizar_agora(chave):
         except Exception as e:
             st.error(f"Não consegui atualizar: {e}")
     if t["rodando"]:
-        st.caption("Espere o download ou o preparo terminar para atualizar.")
+        st.caption("Para atualizar agora, clique em **Parar** no andamento abaixo. O que já foi baixado ou "
+                   "preparado fica guardado e continua depois.")
 
 
 git = (AQUI / ".git").exists()  # instalado com git: atualiza com git pull
@@ -285,6 +308,9 @@ else:
 andamento()
 if t["erro"]:
     st.error(t["erro"])
+if t["parado"] and not t["rodando"]:
+    st.info("Parado. O que já foi baixado ou preparado ficou guardado: na aba **Base da Receita**, clique em "
+            "**Baixar** ou **Preparar** para continuar de onde parou.")
 avisos = [m for m in t["log"] if "ignorad" in m]
 if avisos and not t["rodando"]:
     st.warning("\n\n".join(avisos))
@@ -329,7 +355,7 @@ with tab["Base da Receita"]:
             def aviso(m):
                 t["log"].append(m)
                 t["texto"] = m
-            leads.preparar(pasta, aviso=aviso, progresso=lambda f: t.update(fracao=f))
+            leads.preparar(pasta, aviso=aviso, progresso=lambda f: avanca(t, fracao=f))
 
         if st.button(f"Preparar {len(falta)} arquivo(s)" if falta else "Preparar base", type="primary",
                      disabled=not falta or t["rodando"]):

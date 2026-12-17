@@ -127,6 +127,25 @@ with tempfile.TemporaryDirectory() as d:
     leads.zerar(p)                            # zerar: so as pastas do programa, o resto da pasta fica
     assert not leads.historico(p) and not leads.segmentos(p) and (p / "outra coisa.txt").exists()
 
+# ---- parar no meio do preparo: nada pela metade, arquivo continua pendente ----
+with tempfile.TemporaryDirectory() as d:
+    p = Path(d)
+    (p / "zips").mkdir()
+    with zipfile.ZipFile(p / "zips" / "Cnaes.zip", "w") as z:
+        z.writestr("CNAE", '"8630503";"Atividade médica"')
+
+    def para(fracao):
+        if fracao > 0:
+            raise InterruptedError
+    try:
+        leads.preparar(p, progresso=para)
+        assert False, "deveria ter parado"
+    except InterruptedError:
+        pass
+    assert [z.name for z in leads.pendentes(p)] == ["Cnaes.zip"] and not list((p / "base" / "tmp").iterdir())
+    leads.preparar(p)                                              # e continua depois
+    assert leads.pendentes(p) == []
+
 # ---- guia e atualizacao ----
 assert leads.conjunto("Estabelecimentos7.zip") == "Estabelecimentos" and leads.conjunto("Socios0.zip") == "Socios"
 assert leads.conjunto("cnpj.tar.gz") is None
