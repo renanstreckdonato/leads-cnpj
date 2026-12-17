@@ -30,3 +30,14 @@ jobs:
           Passo 0 'agora'; Passo 0 'ok'; Passo 1 'erro'
           if ($etapas[0].ForeColor.G -ne 120) { throw 'etapa 0 nao ficou verde' }
           if ($botao.Enabled) { throw 'instalar liberado sem aceitar os termos' }
+      - name: Instalador Linux instala e cria o atalho
+        if: runner.os == 'Linux'
+        run: |
+          bash -n iniciar.sh && bash -n instalar.sh
+          # instala a partir deste checkout em vez do GitHub, numa pasta pessoal vazia
+          mkdir -p /tmp/z/leads-cnpj-main && cp -r . /tmp/z/leads-cnpj-main/ && (cd /tmp/z && zip -qr /tmp/main.zip leads-cnpj-main)
+          sed 's#^ZIP=.*#ZIP="file:///tmp/main.zip"#' instalar.sh > /tmp/i.sh
+          HOME=/tmp/casa bash /tmp/i.sh
+          test -x /tmp/casa/.local/share/leads-cnpj/iniciar.sh
+          grep -q "Exec=/tmp/casa/.local/share/leads-cnpj/iniciar.sh" /tmp/casa/.local/share/applications/leads-cnpj.desktop
+          /tmp/casa/.local/share/leads-cnpj-venv/bin/python -c "import streamlit, duckdb"

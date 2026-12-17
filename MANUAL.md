@@ -15,6 +15,8 @@ Ou use o instalador de uma linha descrito no README, que faz tudo isso numa jane
 
 Sempre que quiser usar, abra o `iniciar.bat`. A janela preta precisa ficar aberta enquanto você usa; para encerrar, feche essa janela.
 
+**No Linux:** rode no terminal `curl -fsSL https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/instalar.sh | bash` e abra **Leads CNPJ** pelo menu de aplicativos. O terminal que abre junto faz o papel da janela preta. Detalhes no README.
+
 ## Configurar
 
 Na primeira vez, o programa mostra os [termos de uso](TERMOS.md). Leia e aceite para continuar.

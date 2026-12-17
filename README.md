@@ -28,9 +28,11 @@ Gratuito, de código aberto e roda no seu próprio computador (Windows). Nenhum 
 
 ## Instalar
 
-Precisa de Windows 10 ou 11 e internet. O Python é instalado automaticamente se faltar.
+Funciona no Windows 10 ou 11 e no Linux. Precisa de internet.
 
-### Opção 1 — instalador (recomendado)
+### Windows — instalador (recomendado)
+
+O Python é instalado automaticamente se faltar.
 
 Abra o **PowerShell** (menu Iniciar › digite `powershell`), cole a linha abaixo e aperte Enter:
 
@@ -40,12 +42,24 @@ irm https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/instalar
 
 Abre uma janela que baixa o programa, instala o Python e os componentes se faltarem, e cria o atalho **Leads CNPJ** na Área de Trabalho e no menu Iniciar. Rodar de novo atualiza para a versão mais recente.
 
-### Opção 2 — manual
+### Windows — manual
 
 1. Clique em [**Baixar ZIP**](https://github.com/renanstreckdonato/leads-cnpj/archive/refs/heads/main.zip) e descompacte onde quiser.
 2. Dê dois cliques em `iniciar.bat`.
 
 Na primeira vez o programa leva alguns minutos para se preparar. Depois abre sozinho no navegador.
+
+### Linux
+
+Precisa do Python 3 com venv. No Ubuntu/Debian: `sudo apt install python3 python3-venv python3-tk`. Depois, no terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/renanstreckdonato/leads-cnpj/main/instalar.sh | bash
+```
+
+O instalador baixa o programa em `~/.local/share/leads-cnpj`, prepara os componentes e cria o atalho **Leads CNPJ** no menu de aplicativos. Também dá para abrir pelo terminal com `~/.local/share/leads-cnpj/iniciar.sh`. Rodar o instalador de novo atualiza o programa, e o botão **Atualizar e reiniciar** também funciona.
+
+Quem preferir o `git clone` roda `./iniciar.sh` dentro da pasta e atualiza com `git pull`.
 
 ## Usar
 

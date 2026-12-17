@@ -21,7 +21,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.9.0"
+VERSAO = "1.10.0"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 log = logging.getLogger("leads_cnpj")
@@ -438,21 +438,28 @@ def atualizar(destino, url=ZIP):
 
 
 def reiniciar(app, porta):
-    """Abre um servidor novo (em outra janela, no Windows) e encerra este.
+    """Sobe o servidor de novo com o codigo atualizado (no Windows, em outra janela).
     O navegador reconecta sozinho quando o novo sobe."""
     import os
     import subprocess
     import sys
     # espera este processo sair e liberar a porta antes de subir o novo
     log.info("Reiniciando o programa na porta %s", porta)
-    espera = "import sys, time, subprocess; time.sleep(3); sys.exit(subprocess.call(sys.argv[1:]))"
-    cmd = [sys.executable, "-c", espera, sys.executable, "-m", "streamlit", "run", str(app),
-           "--server.port", str(porta), "--server.headless", "true"]
+    servidor = [sys.executable, "-m", "streamlit", "run", str(Path(app).resolve()),
+                "--server.port", str(porta), "--server.headless", "true"]
     if os.name == "nt":
-        subprocess.Popen(cmd, cwd=Path(app).parent, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        # no Windows nao existe exec: abre outra janela que espera esta sair e liberar a porta
+        espera = "import sys, time, subprocess; time.sleep(3); sys.exit(subprocess.call(sys.argv[1:]))"
+        subprocess.Popen([sys.executable, "-c", espera, *servidor], cwd=Path(app).parent,
+                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        threading.Timer(1.5, os._exit, [0]).start()  # da tempo da tela mostrar o aviso
     else:
-        subprocess.Popen(cmd, cwd=Path(app).parent, start_new_session=True)
-    threading.Timer(1.5, os._exit, [0]).start()  # da tempo da tela mostrar o aviso
+        # Linux e Mac: troca o processo no lugar, no mesmo terminal; a porta fecha no exec e reabre em seguida
+        def trocar():
+            os.chdir(Path(app).resolve().parent)
+            os.closerange(3, 65536)  # o servidor marca a porta como herdavel; sem fechar, o novo acha a porta ocupada
+            os.execv(sys.executable, servidor)
+        threading.Timer(1.5, trocar).start()
 
 
 # ---- Historico de exportacoes e segmentos salvos (uso individual, dentro da pasta de dados) ----
