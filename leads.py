@@ -6,6 +6,7 @@ consultar(pasta, ...): aplica os filtros e devolve um DataFrame.
 import base64
 import datetime
 import http.client
+import io
 import json
 import re
 import threading
@@ -19,11 +20,11 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.6.2"
+VERSAO = "1.6.3"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 
-# Layout dos arquivos da Receita (sem cabecalho, separador ';', latin-1).
+# Layout dos arquivos da Receita (sem cabecalho, separador ';', Windows-1252).
 LAYOUT = {
     "estabele": ["cnpj_basico", "cnpj_ordem", "cnpj_dv", "matriz_filial", "nome_fantasia", "situacao",
                  "data_situacao", "motivo_situacao", "cidade_exterior", "pais", "data_inicio", "cnae",
@@ -132,12 +133,24 @@ def preparar(pasta, aviso=print):
     for z in pendentes(pasta):
         t = _tipo(z.name)
         aviso(f"Convertendo {z.name}...")
+        csv = tmp / f"{z.stem}.csv"
+        # A Receita grava em Windows-1252 (aspas curvas, travessao...). O latin-1 do DuckDB recusa esses
+        # bytes, entao o arquivo e convertido para UTF-8 aqui, contando as linhas no caminho.
+        linhas, ultimo = 0, "\n"
         try:
-            with zipfile.ZipFile(z) as zf:
-                csv = Path(zf.extract(zf.namelist()[0], tmp))
-        except zipfile.BadZipFile:
+            with zipfile.ZipFile(z) as zf, \
+                    io.TextIOWrapper(zf.open(zf.namelist()[0]), "cp1252", errors="replace", newline="") as f, \
+                    open(csv, "w", encoding="utf-8", newline="") as saida:
+                for bloco in iter(lambda: f.read(1 << 24), ""):
+                    saida.write(bloco)
+                    linhas, ultimo = linhas + bloco.count("\n"), bloco[-1:]
+        except BaseException as e:
+            csv.unlink(missing_ok=True)
+            if not isinstance(e, (zipfile.BadZipFile, EOFError)):
+                raise  # disco cheio, sem permissao: o zip esta bom, nao apaga
             z.unlink(missing_ok=True)  # sai da pasta para aparecer de novo na lista de download
             raise ValueError(f"{z.name} veio corrompido e foi apagado. Baixe esse arquivo de novo.")
+        linhas += ultimo not in ("\n", "")  # ultima linha sem quebra no fim
         cols = ", ".join(f"'{c}': 'VARCHAR'" for c in LAYOUT[t])
         destino = base / f"{t}_{z.stem}.parquet"
         parcial = destino.with_suffix(".parcial")
@@ -145,7 +158,7 @@ def preparar(pasta, aviso=print):
         resumo_parcial = resumo.with_suffix(".parcial")
         try:
             con.execute(f"""CREATE OR REPLACE TEMP VIEW src AS SELECT * FROM read_csv('{_q(csv)}',
-                sep=';', quote='"', escape='"', header=false, encoding='latin-1', auto_detect=false,
+                sep=';', quote='"', escape='"', header=false, encoding='utf-8', auto_detect=false,
                 ignore_errors=true, strict_mode=false, columns={{{cols}}})""")
             lidas = con.execute("SELECT count(*) FROM src").fetchone()[0]
             if t == "estabele":
@@ -156,11 +169,6 @@ def preparar(pasta, aviso=print):
             if lidas == 0 or ok < 0.9 * lidas:
                 raise ValueError(f"{z.name}: o layout não bate com o esperado ({len(LAYOUT[t])} colunas). "
                                  "A Receita pode ter mudado o arquivo.")
-            linhas, ultimo = 0, b"\n"
-            with open(csv, "rb") as f:
-                for bloco in iter(lambda: f.read(1 << 24), b""):
-                    linhas, ultimo = linhas + bloco.count(b"\n"), bloco[-1:]
-            linhas += ultimo != b"\n"  # ultima linha sem quebra no fim
             if linhas > lidas:
                 aviso(f"{z.name}: {linhas - lidas:,} linha(s) com defeito foram ignoradas.".replace(",", "."))
             con.execute(f"COPY ({SELECT[t]}) TO '{_q(parcial)}' (FORMAT parquet)")

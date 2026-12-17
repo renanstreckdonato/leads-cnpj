@@ -24,7 +24,8 @@ ESTAB = [
 ] + [est(f"6000000{i}", "0001", f"CLIENTE CONTADOR {i}", "02", "20200101", "8630503", "RS", "8869", "55", "999990000", "")
      for i in range(5)] + ['"99999999";"0001";"LINHA QUEBRADA']  # mesmo celular em 5 CNPJs: contador; linha com defeito
 EMP = ['"11111111";"CLINICA SAO JOAO LTDA";"2062";"49";"1000,00";"01";""',
-       '"22222222";"FULANO DE TAL 12345678901";"2135";"50";"0,00";"01";""']
+       '"22222222";"FULANO DE TAL 12345678901";"2135";"50";"0,00";"01";""',
+       '"33333333";"BAR \u201cDO ZE\u201d \u2013 ME";"2135";"50";"0,00";"01";""']  # bytes 0x93/0x94/0x96: Windows-1252
 SIMPLES = ['"22222222";"S";"20150101";"00000000";"S";"20150101";"00000000"',
            '"11111111";"S";"20200101";"00000000";"N";"00000000";"00000000"']
 
@@ -35,12 +36,16 @@ with tempfile.TemporaryDirectory() as d:
                          ("Cnaes", ['"8630503";"Atividade médica ambulatorial"', '"6821801";"Corretagem de imóveis"']),
                          ("Municipios", ['"08869";"SAO BORJA"', '"8105";"FLORIANOPOLIS"']), ("Socios0", ["x"])]:
         with zipfile.ZipFile(p / "zips" / f"{nome}.zip", "w") as z:
-            z.writestr(f"K3241.{nome.upper()}", "\n".join(linhas).encode("latin-1"))
+            z.writestr(f"K3241.{nome.upper()}", "\n".join(linhas).encode("cp1252"))
 
     assert len(leads.pendentes(p)) == 5          # Socios e ignorado
     avisos = []
     leads.preparar(p, aviso=avisos.append)
     assert leads.pendentes(p) == []
+    import duckdb                                                  # arquivo da Receita em Windows-1252
+    with duckdb.connect() as c:
+        razoes = [r[0] for r in c.execute(f"SELECT razao_social FROM read_parquet('{p}/base/empresa_*.parquet')").fetchall()]
+    assert "BAR \u201cDO ZE\u201d \u2013 ME" in razoes, razoes
     assert any("1 linha(s) com defeito" in m for m in avisos), avisos             # linha quebrada e contada
     locais, cnaes = leads.opcoes(p)
     assert ("RS", "8869", "Sao Borja") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
