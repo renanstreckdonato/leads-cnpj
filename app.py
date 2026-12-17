@@ -64,6 +64,20 @@ def rodape():
 
 
 # ---------- Configuração deste computador ----------
+@st.cache_resource
+def registro():
+    return leads.iniciar_log()
+
+
+LOG = registro()
+
+
+def falha(msg):
+    """Mostra o erro na tela e grava no registro, com o detalhe tecnico (chamar dentro do except)."""
+    leads.log.exception(msg)
+    st.error(msg)
+
+
 CFG = Path.home() / ".leads-cnpj.json"
 cfg = json.loads(CFG.read_text("utf-8-sig")) if CFG.exists() else {}  # o instalador grava com BOM
 
@@ -135,7 +149,9 @@ def em_segundo_plano(trabalho):
             trabalho(t)
         except Parado:  # downloads e preparo guardam o que ja fizeram: da para continuar depois
             t["parado"] = True
+            leads.log.info("Parado pelo usuário")
         except Exception as e:  # mostra o motivo na tela em vez de sumir com a thread
+            leads.log.exception("Erro no trabalho em segundo plano")
             t["erro"] = str(e)
         finally:
             t.update(rodando=False, fim=True)
@@ -221,7 +237,7 @@ if not cfg.get("guia"):
         mes = remoto(None)[0]
         arqs = {n: tam for n, tam in remoto(mes) if tam}
     except Exception as e:
-        st.error(f"Não consegui falar com o site da Receita agora. Pule este passo e baixe depois na aba "
+        falha(f"Não consegui falar com o site da Receita agora. Pule este passo e baixe depois na aba "
                  f"Base da Receita. ({e})")
         mes, arqs = None, {}
     marcados = []
@@ -282,7 +298,7 @@ def atualizar_agora(chave):
             leads.reiniciar(AQUI / "app.py", st.get_option("server.port"))
             st.success("Atualizado. O programa vai reiniciar e esta página volta sozinha em alguns segundos.")
         except Exception as e:
-            st.error(f"Não consegui atualizar: {e}")
+            falha(f"Não consegui atualizar: {e}")
     if t["rodando"]:
         st.caption("Para atualizar agora, clique em **Parar** no andamento abaixo. O que já foi baixado ou "
                    "preparado fica guardado e continua depois.")
@@ -336,7 +352,7 @@ with tab["Base da Receita"]:
             mes = st.selectbox("Mês", remoto(None), help="O mês mais recente já traz todas as empresas ativas.")
             arqs = {n: tam for n, tam in remoto(mes) if tam}
         except Exception as e:
-            st.error(f"Não consegui falar com o site da Receita agora. Tente de novo mais tarde. ({e})")
+            falha(f"Não consegui falar com o site da Receita agora. Tente de novo mais tarde. ({e})")
             mes, arqs = None, {}
         tem = lambda n: baixado(n, arqs[n])
         escolha = st.multiselect("Arquivos", list(arqs), [n for n in arqs if leads._tipo(n) and not tem(n)],
@@ -416,7 +432,7 @@ with tab["Configurações"]:
                 st.session_state.pop("df", None)
                 st.rerun()
             except OSError as e:
-                st.error(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
+                falha(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
     with c2:
         st.markdown("**Zerar o programa**")
         st.write("Deixa o programa como recém-instalado: apaga a base, os downloads, o histórico, os segmentos "
@@ -431,7 +447,20 @@ with tab["Configurações"]:
                 st.session_state.clear()
                 st.rerun()
             except OSError as e:
-                st.error(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
+                falha(f"Não consegui apagar: {e}. Feche outros programas que estejam usando a pasta e tente de novo.")
+    st.subheader("Registro de atividades")
+    st.write("O que o programa fez e os erros que encontrou, com o detalhe técnico. Se algo der errado, baixe "
+             f"o registro e mande junto ao [pedir ajuda]({leads.REPO}/issues). Ele não guarda dados das empresas.")
+    texto = LOG.read_text("utf-8", errors="replace") if LOG.exists() else ""
+    st.code("\n".join(texto.splitlines()[-300:]) or "Nada registrado ainda.", language=None, height=320,
+            wrap_lines=True)
+    c1, c2, c3 = st.columns([2, 2, 3])
+    c1.download_button("Baixar o registro", texto, file_name="leads-cnpj-registro.txt", width="stretch")
+    if c2.button("Limpar o registro", width="stretch"):
+        LOG.write_text("", "utf-8")
+        st.rerun()
+    c3.caption(f"Arquivo: {LOG}")
+
     if st.button("Ver o guia inicial de novo"):
         salvar_cfg(guia=False)
         st.rerun()
@@ -508,7 +537,7 @@ with tab["Estatísticas"]:
             with st.spinner("Calculando as estatísticas... na base completa pode levar alguns segundos.", show_time=True):
                 est = estatisticas(str(pasta), tuple(e_ufs), tuple(mun_todos[m] for m in e_mun), versao_base)
         except Exception as e:
-            st.error(f"Não consegui calcular: {e}")
+            falha(f"Não consegui calcular: {e}")
             est = None
         if est:
             num = lambda v: f"{int(v):,}".replace(",", ".")
@@ -638,11 +667,14 @@ with tab["Buscar empresas"]:
                 else:
                     try:
                         with st.spinner("Buscando empresas... na base completa pode levar alguns segundos.", show_time=True):
+                            inicio = time.time()
                             st.session_state.df = leads.consultar(
                                 pasta, ufs, [mun_todos[m] for m in municipios], [rot_cnae[c] for c in cnae_sel],
                                 cnae_sec, portes, {"Todos": None, "Só MEI": True, "Sem MEI": False}[mei],
                                 datetime.date.today() - datetime.timedelta(days=int(dias)) if novas else None,
                                 so_matriz, so_email, max_rep, limite=lote or None, ocultar_exportados=ocultar)
+                        leads.log.info("Busca (estados %s, %d cidade(s), %d atividade(s)): %d leads em %.1f s", ufs,
+                                       len(municipios), len(cnae_sel), len(st.session_state.df), time.time() - inicio)
                         st.session_state.busca = {
                             "segmento": st.session_state.seg if st.session_state.seg in segs else "",
                             "filtros": filtros_atuais}
@@ -651,7 +683,7 @@ with tab["Buscar empresas"]:
                         st.session_state.csv = (leads.csv_prosa(df), leads.csv_conferencia(df))
                         st.session_state.pop("baixou", None)
                     except Exception as e:
-                        st.error(f"Não consegui buscar: {e}")
+                        falha(f"Não consegui buscar: {e}")
 
             if "df" in st.session_state:
                 df = st.session_state.df

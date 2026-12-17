@@ -8,6 +8,7 @@ import datetime
 import http.client
 import io
 import json
+import logging
 import re
 import threading
 import time
@@ -20,9 +21,25 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.7.1"
+VERSAO = "1.8.0"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
+log = logging.getLogger("leads_cnpj")
+
+
+def iniciar_log(arquivo=None):
+    """Grava o registro de atividades em arquivo (no maximo ~2 MB, em duas partes). Devolve o caminho."""
+    from logging.handlers import RotatingFileHandler
+    import platform
+    arquivo = Path(arquivo or Path.home() / ".leads-cnpj.log")
+    if not log.handlers:
+        h = RotatingFileHandler(arquivo, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%d/%m/%Y %H:%M:%S"))
+        log.addHandler(h)
+        log.setLevel(logging.INFO)
+        log.info("Programa aberto: versão %s, Python %s, %s, DuckDB %s", VERSAO, platform.python_version(),
+                 platform.platform(), duckdb.__version__)
+    return arquivo
 
 # Layout dos arquivos da Receita (sem cabecalho, separador ';', Windows-1252).
 LAYOUT = {
@@ -124,6 +141,12 @@ def pendentes(pasta):
 
 
 def preparar(pasta, aviso=print, progresso=lambda fracao: None):
+    aviso_tela = aviso
+
+    def aviso(m):
+        log.info(m)
+        aviso_tela(m)
+
     pasta = Path(pasta)
     base = pasta / "base"
     tmp = base / "tmp"
@@ -155,6 +178,7 @@ def preparar(pasta, aviso=print, progresso=lambda fracao: None):
             if not isinstance(e, (zipfile.BadZipFile, EOFError)):
                 raise  # disco cheio, sem permissao: o zip esta bom, nao apaga
             z.unlink(missing_ok=True)  # sai da pasta para aparecer de novo na lista de download
+            log.warning("%s corrompido (%s): apagado", z.name, e)
             raise ValueError(f"{z.name} veio corrompido e foi apagado. Baixe esse arquivo de novo.")
         linhas += ultimo not in ("\n", "")  # ultima linha sem quebra no fim
         cols = ", ".join(f"'{c}': 'VARCHAR'" for c in LAYOUT[t])
@@ -345,6 +369,7 @@ def estatisticas(pasta, ufs=(), municipios=()):
 def apagar_base(pasta):
     """Apaga os arquivos baixados e a base preparada, para baixar tudo de novo.
     Historico e segmentos ficam: eles nao vem da Receita."""
+    log.info("Apagando a base em %s", pasta)
     import shutil
     for sub in ("zips", "base"):
         shutil.rmtree(Path(pasta) / sub, ignore_errors=False) if (Path(pasta) / sub).exists() else None
@@ -353,6 +378,7 @@ def apagar_base(pasta):
 def zerar(pasta):
     """Deixa o programa como novo: apaga base, downloads, historico e segmentos.
     So as subpastas do programa: a pasta de dados pode ter sido escolhida pelo usuario e ter outras coisas."""
+    log.info("Zerando o programa em %s", pasta)
     import shutil
     for sub in ("zips", "base", "historico", "segmentos"):
         if (Path(pasta) / sub).exists():
@@ -374,7 +400,8 @@ def versao_remota(url=RAW):
         with urllib.request.urlopen(url, timeout=5) as r:
             v = re.search(r'^VERSAO = "([\d.]+)"', r.read().decode("utf-8"), re.M).group(1)
         return v if _ver(v) > _ver(VERSAO) else None
-    except Exception:
+    except Exception as e:
+        log.info("Não consegui procurar versão nova: %s", e)
         return None
 
 
@@ -386,6 +413,7 @@ def atualizar(destino, url=ZIP):
     import subprocess
     import sys
     import tempfile
+    log.info("Atualizando: baixando %s", url)
     with urllib.request.urlopen(url, timeout=60) as r:
         dados = r.read()
     with tempfile.TemporaryDirectory() as tmp:
@@ -396,6 +424,7 @@ def atualizar(destino, url=ZIP):
                        capture_output=True, text=True)
     if r.returncode:
         raise RuntimeError("Não consegui instalar as dependências: " + (r.stderr or r.stdout)[-500:])
+    log.info("Atualização instalada em %s", destino)
 
 
 def reiniciar(app, porta):
@@ -405,6 +434,7 @@ def reiniciar(app, porta):
     import subprocess
     import sys
     # espera este processo sair e liberar a porta antes de subir o novo
+    log.info("Reiniciando o programa na porta %s", porta)
     espera = "import sys, time, subprocess; time.sleep(3); sys.exit(subprocess.call(sys.argv[1:]))"
     cmd = [sys.executable, "-c", espera, sys.executable, "-m", "streamlit", "run", str(app),
            "--server.port", str(porta), "--server.headless", "true"]
@@ -493,6 +523,7 @@ def baixar(pasta, mes, nome, tamanho, progresso=lambda feito: None):
         with open(parcial, "wb") as f:
             f.truncate(tamanho)
         marcas.write_text("")
+    log.info("Baixando %s/%s (%s bytes, %d pedaço(s) já baixados)", mes, nome, tamanho, len(feitos))
     limites = lambda i: (i * PEDACO, min(tamanho, (i + 1) * PEDACO) - 1)
     trava = threading.Lock()
 
@@ -505,7 +536,8 @@ def baixar(pasta, mes, nome, tamanho, progresso=lambda feito: None):
                     if r.status != 206 or len(dados) != fim - ini + 1:
                         raise OSError(f"resposta inesperada do servidor (HTTP {r.status})")
                 break
-            except (OSError, http.client.HTTPException):
+            except (OSError, http.client.HTTPException) as e:
+                log.warning("%s: pedaço %d falhou na tentativa %d: %s", nome, i, tentativa + 1, e)
                 if tentativa == 4:
                     raise
                 time.sleep(2 ** tentativa)
@@ -530,6 +562,7 @@ def baixar(pasta, mes, nome, tamanho, progresso=lambda feito: None):
         raise OSError(f"{nome}: o arquivo baixado não é um zip válido.")
     parcial.replace(zips / nome)
     marcas.unlink()
+    log.info("%s baixado", nome)
     # zip novo invalida a conversao antiga do mesmo arquivo
     t = _tipo(nome)
     if t:

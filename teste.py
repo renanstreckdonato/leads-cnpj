@@ -271,6 +271,11 @@ with tempfile.TemporaryDirectory() as d:
     assert not at.exception, at.exception
     assert any(b.label == "Aceitar e continuar" for b in at.button) and not (Path(d) / ".leads-cnpj.json").exists()
     assert not (p / "base").exists()
+    reg = (Path(d) / ".leads-cnpj.log").read_text("utf-8")                       # registro de atividades
+    assert "Programa aberto" in reg and "Preparando" in reg and "Zerando o programa" in reg, reg
+    for h in list(leads.log.handlers):                       # solta o arquivo: o Windows nao apaga arquivo aberto
+        h.close()
+        leads.log.removeHandler(h)
 # o aceite gravado pelo programa e pelo instalador usa a versao escrita no TERMOS.md
 import re
 assert re.search(r"Versão: (\S+)", Path(__file__).with_name("TERMOS.md").read_text("utf-8"))[1] == leads.TERMOS_VERSAO

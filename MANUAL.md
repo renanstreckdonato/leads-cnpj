@@ -40,6 +40,7 @@ A tela tem seis abas: **Buscar empresas**, **Estatísticas**, **Base da Receita*
 - **Atualizar o programa**: quando sai uma versão nova, um aviso aparece no alto da tela ao abrir o programa, com o botão **Atualizar e reiniciar** (o mesmo botão fica aqui). O programa baixa a versão nova, reinicia e a página volta sozinha. Seus dados não são tocados.
 - **Apagar a base e baixar de novo**: apaga os downloads e a base preparada. O histórico e os segmentos continuam.
 - **Zerar o programa**: deixa como recém-instalado, sem base, histórico, segmentos nem configurações.
+- **Registro de atividades**: o que o programa fez e os erros, com o detalhe técnico. Se algo der errado, use **Baixar o registro** e mande o arquivo junto ao pedir ajuda. Ele não guarda dados das empresas.
 - **Ver o guia inicial de novo**.
 
 ## Passo 1: Base da Receita
