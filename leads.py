@@ -21,7 +21,7 @@ from pathlib import Path
 
 import duckdb
 
-VERSAO = "1.8.0"
+VERSAO = "1.9.0"
 TERMOS_VERSAO = "2026-12-16"  # igual a linha "Versão:" do TERMOS.md; mudar pede novo aceite
 REPO = "https://github.com/renanstreckdonato/leads-cnpj"
 log = logging.getLogger("leads_cnpj")
@@ -238,6 +238,16 @@ _MUN = "ltrim(m.codigo, '0') = ltrim(e.municipio, '0')"
 
 def _tem(pasta, t):
     return any((Path(pasta) / "base").glob(f"{t}_*.parquet"))
+
+
+def achar_atividades(cnaes, texto):
+    """Codigos das atividades cuja descricao tem todas as palavras do texto, sem ligar para acento e maiuscula.
+    Aceita varios termos separados por virgula (um OU outro) e tambem o codigo CNAE."""
+    import unicodedata
+    limpa = lambda s: unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
+    termos = [t.split() for t in limpa(texto).split(",") if t.strip()]
+    return [c for c, d in cnaes
+            if any(all(p in limpa(d) or c.startswith(p.replace("-", "").replace("/", "")) for p in t) for t in termos)]
 
 
 def opcoes(pasta):

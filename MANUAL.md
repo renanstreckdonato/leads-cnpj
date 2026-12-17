@@ -56,7 +56,7 @@ Quando aparecer "Base pronta" em verde, pode seguir.
 Na aba **Buscar empresas**, à esquerda:
 
 - escolha um **segmento salvo** e os filtros se preenchem sozinhos, ou
-- escolha estado, cidade e atividade. Em atividade, digite parte do nome (por exemplo `odontol`, `imobili`, `restaurante`).
+- escolha estado, cidade e atividades. Dá para escolher várias atividades. O jeito mais rápido é **Procurar atividade por palavra**: digite `odonto` (com ou sem acento) e clique em **Adicionar** para incluir todas as atividades com essa palavra. Separe por vírgula para juntar várias de uma vez, como `restaurante, lanchonete, bar`. Também aceita o código CNAE.
 
 Em **Mais filtros** dá para pedir só empresas abertas recentemente, só MEI, só com e-mail, e salvar os filtros atuais como um segmento.
 

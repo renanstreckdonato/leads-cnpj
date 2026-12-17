@@ -49,6 +49,12 @@ with tempfile.TemporaryDirectory() as d:
     assert "BAR \u201cDO ZE\u201d \u2013 ME" in razoes, razoes
     assert any("1 linha(s) com defeito" in m for m in avisos), avisos             # linha quebrada e contada
     locais, cnaes = leads.opcoes(p)
+    lista = [("8630504", "Atividade odontológica"), ("3250706", "Serviços de prótese dentária"),
+             ("5611201", "Restaurantes e similares"), ("4771701", "Comércio varejista de produtos farmacêuticos")]
+    assert leads.achar_atividades(lista, "ODONTOLOGICA") == ["8630504"]                 # sem acento e maiusculas
+    assert leads.achar_atividades(lista, "odonto, protese") == ["8630504", "3250706"]   # virgula = um ou outro
+    assert leads.achar_atividades(lista, "comercio farmac") == ["4771701"]              # palavras = todas
+    assert leads.achar_atividades(lista, "5611") == ["5611201"] and leads.achar_atividades(lista, " , ") == []
     assert ("RS", "8869", "Sao Borja") in locais and ("8630503", "Atividade médica ambulatorial") in cnaes
 
     st = leads.estatisticas(p, ufs=["RS"])
@@ -228,6 +234,8 @@ with tempfile.TemporaryDirectory() as d:
     os.environ["HOME"] = os.environ["USERPROFILE"] = d                    # Path.home() no Linux e no Windows
     p = Path(d) / "leads-cnpj-dados"
     (p / "zips").mkdir(parents=True)
+    with zipfile.ZipFile(p / "zips" / "Cnaes.zip", "w") as z:
+        z.writestr("x", '"8630503";"Atividade médica ambulatorial"'.encode("cp1252"))
     with zipfile.ZipFile(p / "zips" / "Estabelecimentos0.zip", "w") as z:
         z.writestr("x", "\n".join(est(f"7{i:07d}", "0001", f"EMPRESA {i:03d}", "02", "20200101", "8630503", "RS", "8869",
                                      "55", f"9900{i:05d}", "") for i in range(120)).encode("latin-1"))
@@ -255,6 +263,11 @@ with tempfile.TemporaryDirectory() as d:
         at.run()
     assert not at.exception, at.exception
     assert any("Base pronta" in s.value for s in at.success), [e.value for e in at.error]
+    at.text_input(key="cnae_txt").input("MEDICA").run()                    # procurar atividade por palavra
+    [b for b in at.button if b.label == "Adicionar 1"][0].click().run()
+    assert at.multiselect(key="f_cnae").value == ["Atividade médica ambulatorial (8630503)"], at.multiselect(key="f_cnae").value
+    assert at.text_input(key="cnae_txt").value == ""
+    at.multiselect(key="f_cnae").set_value([]).run()
     [m for m in at.multiselect if m.label == "Estado (UF)"][0].select("RS").run()
     [b for b in at.button if b.label == "Buscar"][0].click().run()
     assert not at.exception, at.exception

@@ -616,108 +616,137 @@ with tab["Buscar empresas"]:
                     # opcao que nao existe mais na base (mes novo) e descartada em vez de quebrar a tela
                     st.session_state[k] = [x for x in v if x in OPCOES[k]] if k in OPCOES else v
 
-        filtros_col, resultado_col = st.columns([1, 2], gap="large")
-        with filtros_col:
-            st.selectbox("Segmento salvo", [PERSONALIZADO, *segs], key="seg", on_change=carregar,
-                         help="Segmentos salvos preenchem os filtros sozinhos.")
-            ufs = st.multiselect("Estado (UF)", sorted(OPCOES["f_ufs"]), key="f_ufs", placeholder="Escolha o estado")
-            municipios = st.multiselect("Cidade", [m for m in sorted(mun_todos) if m[-3:-1] in ufs], key="f_mun",
-                                        disabled=not ufs, placeholder="Todas as cidades do estado",
-                                        help="Escolha o estado primeiro. Vazio = o estado inteiro.")
-            cnae_sel = st.multiselect("Atividade da empresa", list(rot_cnae), key="f_cnae",
-                                      placeholder="Digite: odontol, imobili, restaurante...")
-            with st.expander("Mais filtros"):
-                cnae_sec = st.checkbox("Incluir quem tem a atividade como secundária", key="f_cnae_sec")
+        def adicionar_atividades():
+            achadas = [r for r in rot_cnae if rot_cnae[r] in leads.achar_atividades(cnaes, st.session_state.cnae_txt)]
+            st.session_state.f_cnae = list(dict.fromkeys(st.session_state.f_cnae + achadas))
+            st.session_state.cnae_txt = ""
+
+        # filtros em cima, resultado embaixo na largura toda; no celular as colunas empilham sozinhas
+        c1, c2, c3 = st.columns([1, 1, 2])
+        c1.selectbox("Segmento salvo", [PERSONALIZADO, *segs], key="seg", on_change=carregar,
+                     help="Segmentos salvos preenchem os filtros sozinhos.")
+        ufs = c2.multiselect("Estado (UF)", sorted(OPCOES["f_ufs"]), key="f_ufs", placeholder="Escolha o estado")
+        municipios = c3.multiselect("Cidade", [m for m in sorted(mun_todos) if m[-3:-1] in ufs], key="f_mun",
+                                    disabled=not ufs, placeholder="Todas as cidades do estado",
+                                    help="Escolha o estado primeiro. Vazio = o estado inteiro.")
+
+        c1, cb, c2 = st.columns([2, 1, 5], vertical_alignment="bottom")
+        with c1:
+            txt = st.text_input("Procurar atividade por palavra", key="cnae_txt", placeholder="odonto, dentist",
+                                help="Acha todas as atividades com essa palavra, com ou sem acento. Separe por "
+                                     "vírgula para juntar várias (ex.: restaurante, lanchonete, bar). "
+                                     "Também aceita o código CNAE.")
+        achadas = leads.achar_atividades(cnaes, txt) if txt.strip() else []
+        cb.button(f"Adicionar {len(achadas)}" if txt.strip() else "Adicionar", width="stretch",
+                  on_click=adicionar_atividades, disabled=not achadas)
+        cnae_sel = c2.multiselect(f"Atividades da empresa ({len(st.session_state.f_cnae)} escolhida(s))",
+                                  list(rot_cnae), key="f_cnae",
+                                  placeholder="Escolha uma ou várias, ou procure por palavra ao lado")
+        if txt.strip():
+            nomes = [d for c, d in cnaes if c in achadas]
+            st.caption(f"{len(achadas)} atividade(s) com “{txt.strip()}”: " + ("; ".join(nomes[:12]) +
+                       (f" e mais {len(nomes) - 12}" if len(nomes) > 12 else "") if nomes else "nenhuma. Tente outra palavra."))
+
+        with st.expander("Mais filtros"):
+            m1, m2, m3 = st.columns(3, gap="large")
+            with m1:
                 portes = st.multiselect("Porte", list(leads.PORTES), format_func=leads.PORTES.get, key="f_portes",
                                         placeholder="Todos os portes")
                 mei = st.radio("MEI", ["Todos", "Só MEI", "Sem MEI"], horizontal=True, key="f_mei")
+                cnae_sec = st.checkbox("Incluir quem tem a atividade como secundária", key="f_cnae_sec")
+            with m2:
                 novas = st.checkbox("Só empresas abertas recentemente", key="f_novas")
                 dias = st.number_input("Abertas nos últimos (dias)", 1, 3650, key="f_dias", disabled=not novas)
                 so_matriz = st.checkbox("Só matriz", key="f_matriz")
                 so_email = st.checkbox("Só com e-mail", key="f_email")
+            with m3:
                 max_rep = st.number_input("Descartar celular usado por mais de N empresas", 1, 50, key="f_rep",
                                           help="Corta telefone de contador, que aparece em muitas empresas.")
                 nome_seg = st.text_input("Salvar estes filtros como segmento", placeholder="Ex.: Clínicas em São Borja")
                 if st.button("Salvar segmento", disabled=not nome_seg.strip()):
                     leads.salvar_segmento(pasta, nome_seg, {k: st.session_state[k] for k in PADRAO})
                     st.toast(f"Segmento “{nome_seg.strip()}” salvo.")
-            ocultar = st.checkbox("Ocultar leads que já baixei", True)
-            lote = st.number_input("Quantos leads por vez (0 = todos)", 0, 1_000_000, 0, step=100,
-                                   help="Traz no máximo essa quantidade. Depois de baixar, busque de novo para "
-                                        "receber os próximos.")
-            filtros_atuais = {k: st.session_state[k] for k in PADRAO}
-            buscar = st.button("Buscar", type="primary", width="stretch", disabled=t["rodando"],
-                               help="Espere o download ou o preparo terminar." if t["rodando"] else None)
 
-        with resultado_col:
-            # a frase resume a busca: o que foi escolhido aparece grifado
-            grifo = lambda itens: " e ".join(f"<mark>{html.escape(i)}</mark>" for i in itens)
-            ativ = [c.rsplit(" (", 1)[0] for c in cnae_sel]
-            onde = list(municipios) or ufs
-            if ativ or onde:
-                frase = (f"Empresas de {grifo(ativ)}" if ativ else "Empresas") + (f" em {grifo(onde)}" if onde else "")
+        c1, c2, c3 = st.columns([1, 1, 1], vertical_alignment="bottom")
+        ocultar = c1.checkbox("Ocultar leads que já baixei", True)
+        lote = c2.number_input("Quantos leads por vez (0 = todos)", 0, 1_000_000, 0, step=100,
+                               help="Traz no máximo essa quantidade. Depois de baixar, busque de novo para "
+                                    "receber os próximos.")
+        filtros_atuais = {k: st.session_state[k] for k in PADRAO}
+        buscar = c3.button("Buscar", type="primary", width="stretch", disabled=t["rodando"],
+                           help="Espere o download ou o preparo terminar." if t["rodando"] else None)
+        st.divider()
+
+        # a frase resume a busca: o que foi escolhido aparece grifado
+        grifo = lambda itens: " e ".join(f"<mark>{html.escape(i)}</mark>" for i in itens)
+        ativ = [c.rsplit(" (", 1)[0] for c in cnae_sel]
+        if len(ativ) > 3:  # com muitas atividades a frase viraria um paragrafo
+            ativ = ativ[:2] + [f"mais {len(ativ) - 2} atividades"]
+        onde = list(municipios) or ufs
+        if ativ or onde:
+            frase = (f"Empresas de {grifo(ativ)}" if ativ else "Empresas") + (f" em {grifo(onde)}" if onde else "")
+        else:
+            frase = '<span class="vazio">Escolha o estado e as atividades acima.</span>'
+        st.markdown(f'<div class="busca">{frase}</div>', unsafe_allow_html=True)
+        st.caption("Só empresas ativas. CNPJs baixados, inaptos, suspensos ou nulos ficam de fora.")
+
+        if buscar:
+            if not (ufs or cnae_sel):
+                st.warning("Escolha ao menos um estado ou uma atividade; sem filtro a lista teria milhões de linhas.")
             else:
-                frase = '<span class="vazio">Escolha o estado e a atividade ao lado.</span>'
-            st.markdown(f'<div class="busca">{frase}</div>', unsafe_allow_html=True)
-            st.caption("Só empresas ativas. CNPJs baixados, inaptos, suspensos ou nulos ficam de fora.")
+                try:
+                    with st.spinner("Buscando empresas... na base completa pode levar alguns segundos.", show_time=True):
+                        inicio = time.time()
+                        st.session_state.df = leads.consultar(
+                            pasta, ufs, [mun_todos[m] for m in municipios], [rot_cnae[c] for c in cnae_sel],
+                            cnae_sec, portes, {"Todos": None, "Só MEI": True, "Sem MEI": False}[mei],
+                            datetime.date.today() - datetime.timedelta(days=int(dias)) if novas else None,
+                            so_matriz, so_email, max_rep, limite=lote or None, ocultar_exportados=ocultar)
+                    leads.log.info("Busca (estados %s, %d cidade(s), %d atividade(s)): %d leads em %.1f s", ufs,
+                                   len(municipios), len(cnae_sel), len(st.session_state.df), time.time() - inicio)
+                    st.session_state.busca = {
+                        "segmento": st.session_state.seg if st.session_state.seg in segs else "",
+                        "filtros": filtros_atuais}
+                    # gerados uma vez aqui: os botoes de download recebem o arquivo pronto a cada clique
+                    df = st.session_state.df
+                    st.session_state.csv = (leads.csv_prosa(df), leads.csv_conferencia(df))
+                    st.session_state.pop("baixou", None)
+                except Exception as e:
+                    falha(f"Não consegui buscar: {e}")
 
-            if buscar:
-                if not (ufs or cnae_sel):
-                    st.warning("Escolha ao menos um estado ou uma atividade; sem filtro a lista teria milhões de linhas.")
-                else:
-                    try:
-                        with st.spinner("Buscando empresas... na base completa pode levar alguns segundos.", show_time=True):
-                            inicio = time.time()
-                            st.session_state.df = leads.consultar(
-                                pasta, ufs, [mun_todos[m] for m in municipios], [rot_cnae[c] for c in cnae_sel],
-                                cnae_sec, portes, {"Todos": None, "Só MEI": True, "Sem MEI": False}[mei],
-                                datetime.date.today() - datetime.timedelta(days=int(dias)) if novas else None,
-                                so_matriz, so_email, max_rep, limite=lote or None, ocultar_exportados=ocultar)
-                        leads.log.info("Busca (estados %s, %d cidade(s), %d atividade(s)): %d leads em %.1f s", ufs,
-                                       len(municipios), len(cnae_sel), len(st.session_state.df), time.time() - inicio)
-                        st.session_state.busca = {
-                            "segmento": st.session_state.seg if st.session_state.seg in segs else "",
-                            "filtros": filtros_atuais}
-                        # gerados uma vez aqui: os botoes de download recebem o arquivo pronto a cada clique
-                        df = st.session_state.df
-                        st.session_state.csv = (leads.csv_prosa(df), leads.csv_conferencia(df))
-                        st.session_state.pop("baixou", None)
-                    except Exception as e:
-                        falha(f"Não consegui buscar: {e}")
+        if "df" in st.session_state:
+            df = st.session_state.df
+            if st.session_state.busca["filtros"] != filtros_atuais:
+                st.info("Você mudou os filtros. Clique em **Buscar** para atualizar a lista.")
+            st.subheader(f"{len(df):,} leads com celular".replace(",", "."))
+            POR_PAGINA = 50
+            paginas = max(1, -(-len(df) // POR_PAGINA))
+            pag = st.number_input(f"Página (de {paginas})", 1, paginas, 1) if paginas > 1 else 1
+            ini = (pag - 1) * POR_PAGINA
+            st.dataframe(df.iloc[ini:ini + POR_PAGINA], hide_index=True, width="stretch",
+                         column_config={"nome": "Nome", "numero": "Celular", "email": "E-mail",
+                                        "empresa": "Razão social", "cnpj": "CNPJ", "uf": "UF",
+                                        "municipio": "Cidade", "cnae": "CNAE",
+                                        "abertura": st.column_config.DateColumn("Abertura", format="DD/MM/YYYY")})
+            if paginas > 1:
+                st.caption(f"Mostrando {ini + 1} a {min(ini + POR_PAGINA, len(df))} de {len(df)}. "
+                           "O download leva todos.")
 
-            if "df" in st.session_state:
-                df = st.session_state.df
-                if st.session_state.busca["filtros"] != filtros_atuais:
-                    st.info("Você mudou os filtros. Clique em **Buscar** para atualizar a lista.")
-                st.subheader(f"{len(df):,} leads com celular".replace(",", "."))
-                POR_PAGINA = 50
-                paginas = max(1, -(-len(df) // POR_PAGINA))
-                pag = st.number_input(f"Página (de {paginas})", 1, paginas, 1) if paginas > 1 else 1
-                ini = (pag - 1) * POR_PAGINA
-                st.dataframe(df.iloc[ini:ini + POR_PAGINA], hide_index=True, width="stretch",
-                             column_config={"nome": "Nome", "numero": "Celular", "email": "E-mail",
-                                            "empresa": "Razão social", "cnpj": "CNPJ", "uf": "UF",
-                                            "municipio": "Cidade", "cnae": "CNAE",
-                                            "abertura": st.column_config.DateColumn("Abertura", format="DD/MM/YYYY")})
-                if paginas > 1:
-                    st.caption(f"Mostrando {ini + 1} a {min(ini + POR_PAGINA, len(df))} de {len(df)}. "
-                               "O download leva todos.")
+            def registrar():
+                if not st.session_state.get("baixou"):  # baixar de novo a mesma lista nao duplica o historico
+                    leads.registrar(pasta, st.session_state.busca["segmento"],
+                                    st.session_state.busca["filtros"], df)
+                    st.session_state.baixou = True
 
-                def registrar():
-                    if not st.session_state.get("baixou"):  # baixar de novo a mesma lista nao duplica o historico
-                        leads.registrar(pasta, st.session_state.busca["segmento"],
-                                        st.session_state.busca["filtros"], df)
-                        st.session_state.baixou = True
-
-                d1, d2 = st.columns(2)
-                d1.download_button("Baixar lista de contatos", st.session_state.csv[0], "leads_cnpj_contatos.csv",
-                                   "text/csv", type="primary", disabled=df.empty, on_click=registrar, width="stretch",
-                                   help="Guarda estes leads no histórico; eles não aparecem de novo nas próximas buscas.")
-                d2.download_button("Baixar planilha de conferência", st.session_state.csv[1],
-                                   "leads_cnpj_conferencia.csv", "text/csv", disabled=df.empty, width="stretch",
-                                   help="Com CNPJ, cidade e CNAE. Não entra no histórico.")
-                if st.session_state.get("baixou"):
-                    st.success(f"{len(df)} leads guardados no histórico. O arquivo está na sua pasta Downloads. "
-                               "Para importar na Prosa, veja a aba **Ajuda**.")
+            d1, d2 = st.columns(2)
+            d1.download_button("Baixar lista de contatos", st.session_state.csv[0], "leads_cnpj_contatos.csv",
+                               "text/csv", type="primary", disabled=df.empty, on_click=registrar, width="stretch",
+                               help="Guarda estes leads no histórico; eles não aparecem de novo nas próximas buscas.")
+            d2.download_button("Baixar planilha de conferência", st.session_state.csv[1],
+                               "leads_cnpj_conferencia.csv", "text/csv", disabled=df.empty, width="stretch",
+                               help="Com CNPJ, cidade e CNAE. Não entra no histórico.")
+            if st.session_state.get("baixou"):
+                st.success(f"{len(df)} leads guardados no histórico. O arquivo está na sua pasta Downloads. "
+                           "Para importar na Prosa, veja a aba **Ajuda**.")
 
 rodape()
